@@ -22,7 +22,6 @@ REPO = os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 
 CSS = """
 body{font:15px/1.6 system-ui,-apple-system,sans-serif;max-width:1120px;margin:0 auto;padding:24px 18px;background:#fff;color:#18181b}
-@media (prefers-color-scheme:dark){body{background:#111214;color:#e4e4e7}table,th,td,details,.card{border-color:#2e3035}th,.card{background:#1a1c20}.self-col{background:#1d2536}}
 h1{font-size:1.5em;margin:0 0 6px} h2{font-size:1.15em;margin:26px 0 10px;border-bottom:1px solid #e4e4e7;padding-bottom:4px}
 .meta{color:#71717a;font-size:.9em;margin:0 0 16px}
 table{width:100%;border-collapse:collapse;margin:10px 0 18px;font-size:.93em}
@@ -37,6 +36,7 @@ details{border:1px solid #e4e4e7;border-radius:8px;padding:10px 14px;margin:12px
 summary{cursor:pointer;font-weight:600}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.88em}
 a{color:#2563eb;text-decoration:none} a:hover{text-decoration:underline}
+@media (prefers-color-scheme:dark){body{background:#111214;color:#e4e4e7}h2,table,th,td,details,.card{border-color:#2e3035}th,.card{background:#1a1c20}.self-col{background:#1d2536}.meta{color:#a1a1aa}a{color:#60a5fa}}
 """.strip()
 
 
@@ -52,7 +52,7 @@ def load_validated(path):
 
 def _badge(status, basis=""):
     cls = "proposal" if basis == "proposal" else status.lower()
-    label = f"{status} (proposal)" if basis == "proposal" else status
+    label = f"{status} (proposal)" if basis == "proposal" and status.upper() != "PROPOSAL" else status
     return f'<span class="badge {cls}">{html.escape(label)}</span>'
 
 

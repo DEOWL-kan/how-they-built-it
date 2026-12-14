@@ -218,8 +218,8 @@ Current status and gaps: [`ROADMAP.md`](ROADMAP.md).
 
 ## Why trust it
 
-- **52 regression samples**, one per bug, verified to fail with fixes reverted: `python3 scripts/test_regressions.py` (guarded by GitHub Actions CI).
-- **[43 pitfalls](references/pitfalls.md)** with a task-routed quick index at the top so agents only read what applies to their current job.
+- **53 regression samples**, one per bug, verified to fail with fixes reverted: `python3 scripts/test_regressions.py` (guarded by GitHub Actions CI).
+- **[44 pitfalls](references/pitfalls.md)** with a task-routed quick index at the top so agents only read what applies to their current job.
 - **Triggering is tracked honestly**: historical 35/36 tuning + 10/12 holdout-1 + 76/76 post-adjustment regression across `trigger-eval` + `holdout` + `holdout-2` + `upgrade-trigger-cases` ([record](evals/validation-2026-10-08.md)); a fresh untouched 20-query `evals/trigger-eval-holdout-3.json` covers the new 1.3.0 modes and is ready for blind evaluation.
 
 ## Updating

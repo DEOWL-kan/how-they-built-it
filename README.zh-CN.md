@@ -186,8 +186,8 @@ python3 scripts/render_report.py --compare a.json b.json c.json --self ours.json
 
 ## 凭什么信它
 
-- **52 个回归样本**，每个 bug 一条并做过反向变异验证：`python3 scripts/test_regressions.py`（已接 GitHub Actions CI）。
-- **[43 条踩坑](references/pitfalls.md)**，顶部配按任务路由速查表，只读当前任务相关条目。
+- **53 个回归样本**，每个 bug 一条并做过反向变异验证：`python3 scripts/test_regressions.py`（已接 GitHub Actions CI）。
+- **[44 条踩坑](references/pitfalls.md)**，顶部配按任务路由速查表，只读当前任务相关条目。
 - **触发评测如实记录**：历史调参集 35/36、留出集 10/12，2026-10-08 跨三份旧集加新题回归 76/76（见[记录](evals/validation-2026-10-08.md)）；另已起草全新未触碰的 20 题盲测集 `evals/trigger-eval-holdout-3.json`，覆盖 1.3.0 新模式。
 
 ## 更新
