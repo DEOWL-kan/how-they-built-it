@@ -1260,6 +1260,34 @@ def test_web_probe_diff_detects_state_style_and_rect_changes():
     assert diff["summary"]["changed_elements"] == 1 and diff["summary"]["added_animations"] == 1, diff
     ch = diff["changed"][0]
     assert ch["key"] == "#btn" and ch["style"]["transform"]["after"] == "scale(0.98)" and ch["rect"]["height"]["delta"] == 4, ch
+    # Truncated snapshots must surface an explicit warning so DFS truncation isn't read as added modal nodes
+    trunc_code = (
+        "const fs=require('fs'), vm=require('vm');"
+        f"const ctx={{globalThis:{{}}}}; ctx.globalThis=ctx; vm.runInNewContext(fs.readFileSync({probe_js!r},'utf8'),ctx);"
+        "console.log(JSON.stringify(ctx.webProbeDiff({truncated:true,elements:[]},{truncated:false,elements:[]})));"
+    )
+    trunc_diff = json.loads(subprocess.run(["node", "-e", trunc_code], capture_output=True, text=True, check=True).stdout)
+    assert trunc_diff.get("warnings") and any("truncated" in w for w in trunc_diff["warnings"]), trunc_diff
+
+
+def test_html_dark_mode_media_query_comes_after_light_defaults():
+    """pitfall 44 — placing @media (prefers-color-scheme:dark) before light rules
+    caused th, .self-col and .persona to render light backgrounds with light text."""
+    import json
+    import tempfile
+    import render_report
+    import walkthrough
+    assert render_report.CSS.rfind("@media (prefers-color-scheme:dark)") > render_report.CSS.rfind(".self-col{background:#eff6ff}")
+    assert "PROPOSAL (proposal)" not in render_report._badge("PROPOSAL", "proposal")
+    with tempfile.TemporaryDirectory() as root:
+        img = os.path.join(root, "s.png")
+        open(img, "wb").write(b"\x89PNG\r\n\x1a\n")
+        steps = os.path.join(root, "steps.json")
+        json.dump({"steps": [{"action": "a", "image": "s.png",
+                              "personas": [{"persona": "u", "severity": "P0", "note": "n"}]}]}, open(steps, "w"))
+        out = walkthrough.build(steps, os.path.join(root, "out"))
+        page = open(os.path.join(out, "walkthrough.html"), encoding="utf-8").read()
+        assert page.rfind("@media (prefers-color-scheme:dark)") > page.rfind(".persona{padding:")
 
 
 if __name__ == "__main__":

@@ -138,6 +138,10 @@
     const animB = new Map((after?.animations || []).map(a => [animKey(a), a]));
     const animAdded = [...animB.entries()].filter(([k]) => !animA.has(k)).map(([, v]) => v);
     const animRemoved = [...animA.entries()].filter(([k]) => !animB.has(k)).map(([, v]) => v);
+    const warnings = [];
+    if (before?.truncated || after?.truncated) {
+      warnings.push('One or both snapshots were truncated at maxElements; scope webProbe({selector}) to the target component or modal before trusting added/removed counts.');
+    }
     return {
       schema_version: 1,
       kind: 'web-snapshot-diff',
@@ -146,6 +150,7 @@
         added_animations: animAdded.length, removed_animations: animRemoved.length},
       changed, added, removed,
       animations: {added: animAdded, removed: animRemoved},
+      warnings,
     };
   };
   if (typeof window !== 'undefined') window.webProbeDiff = rootScope.webProbeDiff;

@@ -876,3 +876,16 @@ Final review found two further boundary failures, reproduced before the fixes:
 - 交付操作路径默认只交付裁剪后的独立片段，不把整段原片默认塞进对外包。
 - 回归断言必须校验**目标错误语义本身**（而不只是 ID 字面出现在报错里），并执行目标行变异确认变红。
 ⇒ 回归样本：`test_walkthrough_trims_clips_resolves_browser_source_and_renders_personas`、`test_research_report_preserves_evidence_boundaries`。
+
+---
+
+## 44. 首次实跑 1.3.0 立刻抓出两个真坑：暗黑 CSS 覆盖顺序与 `body` 截断漂移
+
+**发生了什么**（2026-12-14 实测 Tailwind / Vite / MDN / GitHub / Stripe 五款线上搜索弹窗 + 自检交付页）：
+- `render_report.py` 与 `walkthrough.py` 把 `@media (prefers-color-scheme:dark)` 写在了浅色 `th` / `.self-col` / `.persona` 规则**之前**，导致暗黑模式下被后面的浅色背景规则覆盖，出现「白字配白底/浅蓝底」不可读。纯单元测试全绿，实际用浏览器截交付页一眼抓出。现把暗黑媒体查询移至样式表末尾，并去掉 `PROPOSAL (proposal)` 冗余后缀。
+- 对 `body` 跑 `webProbe({selector:'body', maxElements:120})` 再与 `maxElements:150` 做 `webProbeDiff` 时，页面 DOM 远超上限被截断，diff 报出 `added_elements: 30`（实际只是截断窗口多扫了 30 个旧节点，根本没扫到挂在 `body` 末尾的弹窗 portal）。现改为：`webProbeDiff` 在任一快照 `truncated: true` 时显式输出 `warnings`，提示先将 `selector` 收窄到目标弹窗/组件再做 Diff。
+
+**判据**：
+- 交付 HTML 必须实际在暗黑模式下截图肉眼验收，暗黑 `@media` 永远放样式表最后。
+- 做双态 `webProbeDiff` 前必须把 `selector` 锁定到目标组件或弹窗容器，看到 `truncated: true` 不得直接解读增删节点数。
+⇒ 回归样本：`test_html_dark_mode_media_query_comes_after_light_defaults`、`test_web_probe_diff_detects_state_style_and_rect_changes`。

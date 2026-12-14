@@ -239,7 +239,6 @@ def build(spec_path, out, report_path=None, keep_full_video=False):
 <title>{html.escape(title)}</title>
 <style>
 body{{font:16px/1.5 system-ui,sans-serif;max-width:980px;margin:0 auto;padding:16px;background:#fff;color:#1b1b1b}}
-@media (prefers-color-scheme:dark){{body{{background:#161616;color:#e8e8e8}}.persona{{background:#222;border-color:#3a3a3a}}}}
 ol{{padding-left:1.4em}} li{{margin:0 0 32px}} h2{{font-size:1.1em;margin:0 0 4px}}
 .m{{opacity:.65;font-size:.9em;margin:4px 0}}
 .media{{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start}}
@@ -249,6 +248,7 @@ ol{{padding-left:1.4em}} li{{margin:0 0 32px}} h2{{font-size:1.1em;margin:0 0 4p
 .sev-p0{{border-left-color:#dc2626}} .sev-p1{{border-left-color:#d97706}} .sev-p2{{border-left-color:#2563eb}}
 .badge{{font-size:.78em;font-weight:700;padding:1px 5px;border-radius:3px;background:#0001;margin:0 4px}}
 .tag{{opacity:.6;font-size:.82em}}
+@media (prefers-color-scheme:dark){{body{{background:#161616;color:#e8e8e8}}.persona{{background:#222429;color:#e8e8e8}}.badge{{background:#fff2}}}}
 </style>
 <h1>{html.escape(title)}</h1>
 <p class="m">{html.escape(provenance)}</p>

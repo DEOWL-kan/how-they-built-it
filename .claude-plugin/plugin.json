@@ -1,6 +1,6 @@
 {
   "name": "how-they-built-it",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Reverse-engineer how apps, web and desktop products are built, benchmark any number of competitors precisely, self-audit your own product with multi-persona walkthroughs, and output AI-ready elevation specs.",
   "author": {
     "name": "DEOWL-kan"

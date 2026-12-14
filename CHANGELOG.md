@@ -3,6 +3,12 @@
 更新方法见 README「更新」一节。只记对使用者有影响的变化；完整历史看 `git log`。
 标题里的版本号必须等于 `.claude-plugin/plugin.json` 的 `version`（回归测试会检查），插件靠它判断有没有更新。
 
+## 1.3.1 · 2026-12-14
+
+- 首次实跑 5 款线上搜索弹窗 + 交付页暗黑截屏验收后立刻修复（pitfall 44）：
+  - `render_report.py` / `walkthrough.py` 暗黑 `@media` 规则移至样式表末尾，修复深色模式下表头、`.self-col` 与 `.persona` 出现白字浅底的问题，并去掉 `PROPOSAL (proposal)` 冗余后缀。
+  - `web_probe.js` 的 `webProbeDiff` 在任一快照 `truncated: true` 时显式输出警告，防止 `body` 截断漂移误读成新增弹窗节点。
+
 ## 1.3.0 · 2026-12-14
 
 - **不限数量精准调研与多竞品决策矩阵**：取消「3 个参考」写死，改为两层漏斗 + 机制饱和停机；新增 `scripts/render_report.py`，直接从校验后的 `report.json` 渲染单报告或任意 N 产品横向对比 / `--self` 我方差距矩阵（Markdown + 单文件离线 HTML）。
