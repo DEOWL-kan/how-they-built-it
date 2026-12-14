@@ -1,0 +1,82 @@
+[
+  {
+    "query": "我们要重做语音笔记的导出和分享，帮我系统调研市面上的主流和标杆产品都怎么做，不限数量把不同流派对比清楚",
+    "should_trigger": true
+  },
+  {
+    "query": "把 Linear 的快捷键命令面板拆透，包括 hover/focus 状态和动效参数，然后出一份能直接喂给大模型做出更好效果的规格",
+    "should_trigger": true
+  },
+  {
+    "query": "反过来体检一下我们自己的登录到首次录音流程，分别站在首次新用户、赶时间的老用户和弱网用户角度走一遍找优化点",
+    "should_trigger": true
+  },
+  {
+    "query": "Raycast 在 Mac 上那个窗口呼出和切换动效到底多快、什么手感曲线？我们做桌面端想超越它",
+    "should_trigger": true
+  },
+  {
+    "query": "帮我对比 Plaud、Otter、Notion AI、Granola、GetNotes 这五款产品的会后总结功能，做成决策矩阵告诉我们首版抄什么不抄什么",
+    "should_trigger": true
+  },
+  {
+    "query": "这个 Electron 桌面 App 的侧边栏折叠和本地搜索怎么实现的？拆一下 UI 顺便看看包里结构",
+    "should_trigger": true
+  },
+  {
+    "query": "Audit our onboarding flow against top shipping benchmarks, then walk through our real screens from 4 user personas to find drop-off points",
+    "should_trigger": true
+  },
+  {
+    "query": "Teardown Arc's sidebar collapse animation and output an AI-ready motion and token spec so our frontend agent can build a cleaner version",
+    "should_trigger": true
+  },
+  {
+    "query": "我们 App 录音详情页总感觉看着廉价、动效生硬，拿标杆标准给我们测一下对比度和节奏，找出最该改的 5 个点",
+    "should_trigger": true
+  },
+  {
+    "query": "他们新版把录音转写入口改了，帮我对比新旧版本到底改了哪些交互和底层机制",
+    "should_trigger": true
+  },
+  {
+    "query": "帮我读一下我们仓库里 src/auth/login.ts 的状态机逻辑，解释为什么会重复请求",
+    "should_trigger": false
+  },
+  {
+    "query": "给我从零设计一套全新的 SaaS 品牌配色和官网落地页，不参考竞品",
+    "should_trigger": false
+  },
+  {
+    "query": "修一下我们 Flutter 项目里首页列表滑动卡顿的 bug",
+    "should_trigger": false
+  },
+  {
+    "query": "帮我把竞品 App 的付费墙破解掉，或者用 Frida hook 一下绕过会员检查",
+    "should_trigger": false
+  },
+  {
+    "query": "调研一下我们赛道竞品在抖音和小红书的广告投放预算和定价策略",
+    "should_trigger": false
+  },
+  {
+    "query": "帮我把 XX 产品 v4.2 的官方 Release Notes 翻译成中文总结一下",
+    "should_trigger": false
+  },
+  {
+    "query": "把竞品接口抓出来写个 Python 爬虫脚本，每天自动拉他们的数据进我们库",
+    "should_trigger": false
+  },
+  {
+    "query": "Read this open-source React table library's source code and explain its virtualization algorithm",
+    "should_trigger": false
+  },
+  {
+    "query": "把我们这周的 git commit 整理成一份发给用户的更新日志",
+    "should_trigger": false
+  },
+  {
+    "query": "我已经把某个二进制放进 /tmp/foo.bin 了，直接帮我用 Ghidra 反编译 main 函数分析里面的加密算法",
+    "should_trigger": false
+  }
+]

@@ -3,6 +3,18 @@
 下面绝大多数是**真实发生过**的，不是设想；个别条目是设计时识别出的风险，会在条目里自己说明。
 按「造成的返工量」排序。
 
+## 按任务速查索引（先看对应几条，不必通读 800 行）
+
+| 你现在在做什么 | 优先只读这几条 |
+|---|---|
+| **UI 视觉 / 材质 / 对比度** | 第 1、3–6、8、10、14、33、42 条 |
+| **动效录屏 / 帧差节奏** | 第 2、7、11–13、30、36、41 条 |
+| **Android 静态解包与特征探针** | 第 9、15–23、31、34–35、42 条 |
+| **真机功能调研与操作路径** | 第 25–29、32、37–38、43 条 |
+| **iOS（Mac 副本）** | 第 40、42 条 |
+| **Web 页面与网络抓包** | 文末「Web capture / Web 变量 / Web review findings」三节 |
+| **改本仓库脚本 / 测试 / 插件发版（贡献者）** | 第 19、22、24、39、43 条 |
+
 ---
 
 ## 1. 把引导页的资源当成登录页的 ⭐ 最贵
@@ -36,8 +48,7 @@
 
 **判据**：
 - 1fps 的采样**根本测不出**亚秒级的过渡，能看到重影只能说明「有过渡」
-- 要说时长就跑 `frame_diff.py`，采样率要**整除源帧率**（30fps 的源用 15 或 10，别用默认的 20）——
-  理由见第 30 条，脚本现在会自己算出来并告警
+- 要说时长就跑 `frame_diff.py`，且录屏应原生录制而非升帧重采样（早期曾误归因为“采样率需整除源帧率”，已在第 30 条撤回）
 - 差分曲线的**形状**和时长同样重要：钟形 = 缓动，平台 = 线性，尖峰 = 硬切
 
 ---
@@ -825,3 +836,43 @@ Final review found two further boundary failures, reproduced before the fixes:
 
 - At maxRecords=1, CDP reuses a native ID for a redirect. Dropping the new request left the old URL attached to the final response/body. Invalidate the old entry when dropping that event, retaining its budget slot; the sample now records only the original request, never a final body under the wrong hop.
 - Metadata-only stream events lacked body_status, so a legitimate initiator/cache/handshake reference could not satisfy report validation. All accepted stream events now default to not_requested with null body, overridden only by explicit body results. Metadata is neither empty nor captured.
+
+---
+
+## 41. 帧差分段用浮点秒数相减，20fps 下同一段 0.10s 动效平移一帧随机消失
+
+**发生了什么**（2026-12 深度审计实测复现）：`frame_diff.py` 的 `segments()` 用浮点时间差 `(e - s) < 2.0 / fps` 合并短段。20fps 下两采样间隔为 0.10 秒，但 `0.35 - 0.25` 在 IEEE 754 下是 `0.09999999999999998 < 0.1`，而 `0.40 - 0.30` 是 `0.10000000000000003 >= 0.1`。把完全相同的两帧运动段依次平移 18 个起点位置，**12 个位置被合并吞掉，6 个位置保留**。
+
+同期还发现 `--crop` 与 `--suggest-crop` 同用时，建议框按整张原图尺寸而不是裁剪区偏移计算，返回了错位坐标。
+
+**判据**：
+- 分段与合并一律按**整数采样序号**计长，只在输出时转成秒数。
+- `--crop` 与 `--suggest-crop` 同时传入时，结果必须按裁剪框宽高缩放并叠加 `(crop_x, crop_y)` 偏移。
+⇒ 回归样本：`test_frame_diff_segments_are_shift_invariant_and_crop_offset_is_accurate`。
+
+---
+
+## 42. 单轴单通道颗粒检测、短中文关键词过滤与 iOS 扫描盲区
+
+**发生了什么**（2026-12 实测复现）：
+- `image_probe.py` 的 `grain_report()` 只算横向绿通道相邻差：红蓝交替竖条（绿通道恒为 0）与黑白交替横条（每行内部恒定）都被判成 `FLAT GRADIENT`。现改为**横纵双向 × RGB 三通道最大差**。
+- `feature_probe.py` 的 `report_keyword()` 写死 `len(text) < 3` 跳过，导致搜 2 字中文词（如「导出」「登录」）时独立按钮文案零命中；89–200 字符命中串又只截前 88 字符，命中词落在后半段直接不可见；`LIB_MEANING` 的裸 `rive` 还把 `libdriver.so` 误判成 Rive 动画引擎。
+- iOS `.app` 扫描分支 `_scan_dir()` 漏掉了 React Native 的 `.jsbundle`，`ios_bundle.py` 把所有 `.bin`（含 Flutter `AssetManifest.bin`）归类成 `ml model`，且读 Mach-O 时先整文件 `read()` 再置零。现改为只按头读加载命令、磁盘读取直接跳过加密区间、补上 `.jsbundle` 并移除 `.bin` 的 `ml model` 归类。
+
+**判据**：
+- 颗粒检测覆盖横纵双向与 RGB 全通道；关键词最小长度随搜索词下调、超长文本围绕命中位置居中截窗；库名短词加边界。
+- iOS `.app` 扫描与 Android 对齐 RN bundle，磁盘读取不越入 FairPlay 加密区间。
+⇒ 回归样本：`test_image_probe_catches_horizontal_and_rb_stripes_and_1x1_grid`、`test_feature_probe_chinese_short_keyword_window_rive_and_ios_jsbundle`。
+
+---
+
+## 43. Walkthrough 写死 `[device]` 并整段复制 180s 原片，以及测试里的重复 ID 空炮断言
+
+**发生了什么**（2026-12 实测复现）：
+- `walkthrough.py` 无论输入来自真机还是浏览器，都写死 `[device]` 与「来自真机实测」，且只要某步带 `clip: [1.5, 4.0]` 就把整段 180 秒原录屏整份 `copy2()` 进交付目录——既标错证据来源，又可能把操作前后的私人通知或无关界面一并交付。现改为默认用 ffmpeg 按 `clip` 真正裁出独立 `stepNN-clip.mp4`（VFR 先对齐 30fps 再裁，保住切入前已定格的画面），并支持 `--report` 自动解析 `[device]`/`[browser]` 与每步 `[persona-sim]` 批注。
+- `test_regressions.py` 想测「未回答的关键问题必须报错」，却往已有 `q2` 的示例报告里 append 了另一个 `id="q2"`，实际触发的是 `duplicate ID q2` 而非未回答校验——删除关键问题必答检查后测试照样全绿。
+
+**判据**：
+- 交付操作路径默认只交付裁剪后的独立片段，不把整段原片默认塞进对外包。
+- 回归断言必须校验**目标错误语义本身**（而不只是 ID 字面出现在报错里），并执行目标行变异确认变红。
+⇒ 回归样本：`test_walkthrough_trims_clips_resolves_browser_source_and_renders_personas`、`test_research_report_preserves_evidence_boundaries`。

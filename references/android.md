@@ -64,17 +64,17 @@ adb pull '<完整路径>' '<仓库外分析目录>/'
 ## 读安装包
 
 ```bash
-python3 scripts/apk_assets.py app.apk                      # 清单 + 按屏分组
-python3 scripts/apk_assets.py app.apk --screen login
-python3 scripts/apk_assets.py app.apk --min-kb 100         # 只看大件
-python3 scripts/apk_assets.py app.apk --extract login bg   # 提取到 ./out
+python3 scripts/apk_assets.py base.apk [split.apk ...]      # 清单 + 按屏分组（支持多包与 --json）
+python3 scripts/apk_assets.py base.apk --screen login
+python3 scripts/apk_assets.py base.apk --min-kb 100         # 只看大件
+python3 scripts/apk_assets.py base.apk --extract login bg --out /tmp/probe  # 必须写仓库外目录
 ```
 
 也可以直接用 `unzip`：
 
 ```bash
 unzip -l app.apk | grep -iE 'login|signin' | sort -rn -k1
-unzip -o -j app.apk "path/in/apk/*.jpg" -d ./probe
+unzip -o -j app.apk "path/in/apk/*.jpg" -d /tmp/probe
 ```
 
 常见资源布局：
@@ -100,10 +100,10 @@ curl -s <url> | grep -oE 'background[^;]*'      # 粗看
 
 ## 清理
 
-拆解完把中间产物清掉，别让竞品安装包和素材散在项目里：
+拆解完把**本次会话在仓库外新建的临时目录**清掉，别让竞品安装包和素材散在项目里（⛔ 不要盲删相对路径 `./out` 或 `./probe`，避免误删用户已有文件）：
 
 ```bash
-rm -rf ./out ./probe app.apk
+rm -rf /tmp/probe   # 只删本次新建的仓库外临时目录
 ```
 
 需要长期留存的**只有你自己做的分析图**（拼图、曲线、对照），

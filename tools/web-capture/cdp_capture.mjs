@@ -59,13 +59,13 @@ export async function observeCDP(cdp,{store,pageId,targetId,targetType='page',ac
     })());
   });
   cdp.on('Network.loadingFailed',e=>{const row=requests.get(e.requestId);if(row)emit({kind:'cdp-body',request_id:row.id,body_status:'unavailable',body:null,reason:'transport failed or cancelled'});});
-  cdp.on('Network.webSocketCreated',e=>{const id=targetId+':ws:'+e.requestId;sockets.set(e.requestId,id);emit({kind:'websocket-open',request_id:id,url:privacy.url(e.url)});});
+  cdp.on('Network.webSocketCreated',e=>{const id=targetId+':ws:'+e.requestId;sockets.set(e.requestId,id);emit({kind:'websocket-open',request_id:id,url:privacy.url(e.url),candidate_action_ids:[...active]});});
   for(const [name,direction] of [['webSocketFrameSent','sent'],['webSocketFrameReceived','received']])cdp.on('Network.'+name,e=>{
-    const frame=e.response;emit(()=>({kind:'websocket-frame',request_id:sockets.get(e.requestId)||targetId+':ws:'+e.requestId,direction,opcode:frame.opcode,timestamp:e.timestamp,...(frame.opcode===1?store.body(frame.payloadData,'application/json'):{body_status:'not_requested',reason:'binary/control frame',body:null})}));
+    const frame=e.response;emit(()=>({kind:'websocket-frame',request_id:sockets.get(e.requestId)||targetId+':ws:'+e.requestId,direction,opcode:frame.opcode,timestamp:e.timestamp,candidate_action_ids:[...active],...(frame.opcode===1?store.body(frame.payloadData,'application/json'):{body_status:'not_requested',reason:'binary/control frame',body:null})}));
   });
-  cdp.on('Network.webSocketClosed',e=>emit({kind:'websocket-close',request_id:sockets.get(e.requestId),timestamp:e.timestamp}));
-  cdp.on('Network.webSocketFrameError',e=>emit({kind:'websocket-error',request_id:sockets.get(e.requestId),reason:'browser reported frame error'}));
-  cdp.on('Network.eventSourceMessageReceived',e=>emit(()=>({kind:'sse',request_id:requests.get(e.requestId)?.id??null,event_name:privacy.mask(e.eventName),event_id_value:privacy.mask(e.eventId),timestamp:e.timestamp,...store.body(e.data,'application/json')})));
+  cdp.on('Network.webSocketClosed',e=>emit({kind:'websocket-close',request_id:sockets.get(e.requestId),timestamp:e.timestamp,candidate_action_ids:[...active]}));
+  cdp.on('Network.webSocketFrameError',e=>emit({kind:'websocket-error',request_id:sockets.get(e.requestId),reason:'browser reported frame error',candidate_action_ids:[...active]}));
+  cdp.on('Network.eventSourceMessageReceived',e=>emit(()=>({kind:'sse',request_id:requests.get(e.requestId)?.id??null,event_name:privacy.mask(e.eventName),event_id_value:privacy.mask(e.eventId),timestamp:e.timestamp,candidate_action_ids:[...active],...store.body(e.data,'application/json')})));
   cdp.on('Target.attachedToTarget',e=>{
     const child=childSession(cdp,e.sessionId);
     tasks((async()=>{

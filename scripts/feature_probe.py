@@ -40,10 +40,12 @@ stdlib only. Usage:
 import argparse
 import collections
 import io
+import json
 import os
 import plistlib
 import re
 import struct
+import sys
 import zipfile
 from urllib.parse import urlsplit
 
@@ -64,7 +66,7 @@ LIB_MEANING = [
      "audio processing bundled (denoise / AEC / codec)"),
     (r"^libapp\.so$|flutter", "Flutter — business logic is in libapp.so, NOT in dex"),
     (r"hermes|reactnative|jsc", "React Native — logic is in the JS bundle, NOT in dex"),
-    (r"rive|lottie|skia", "vector animation runtime"),
+    (r"(?:^|lib|[^a-z])rive(?![a-z])|lottie|skia", "vector animation runtime"),
     (r"pdfium|pdf", "PDF rendering"),
     (r"sqlcipher", "encrypted local database"),
     (r"realm|sqlite", "local database"),
@@ -301,12 +303,99 @@ def macho_encryption(data):
             except struct.error:
                 break
             if cmd in (LC_ENCRYPTION_INFO, LC_ENCRYPTION_INFO_64):
+                if at + 20 > len(data):
+                    break
                 off, length, cid = struct.unpack_from("<III", data, at + 8)
                 found.append((base + off, length, cid))
             if size < 8:
                 break
             at += size
     return found
+
+
+def macho_encryption_from_file(path):
+    """Read only Mach-O headers/load commands to locate FairPlay ranges without
+    reading encrypted payload bytes from disk."""
+    file_size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        head = f.read(8)
+        slices = []
+        if head[:4] in FAT_MAGICS:
+            wide = head[:4] == b"\xca\xfe\xba\xbf"
+            count = min(struct.unpack_from(">I", head, 4)[0], 20)
+            step = 32 if wide else 20
+            table = f.read(count * step)
+            for k in range(count):
+                at = k * step
+                if at + step > len(table):
+                    break
+                off = (struct.unpack_from(">Q", table, at + 8)[0] if wide
+                       else struct.unpack_from(">I", table, at + 8)[0])
+                slices.append(off)
+        elif head[:4] in MACHO_MAGICS:
+            slices.append(0)
+        found = []
+        for base in slices:
+            if base < 0 or base + 28 > file_size:
+                continue
+            f.seek(base)
+            hdr = f.read(32)
+            magic = hdr[:4]
+            if magic not in MACHO_MAGICS:
+                continue
+            wide = magic == b"\xcf\xfa\xed\xfe"
+            hdr_size = 32 if wide else 28
+            if len(hdr) < hdr_size:
+                continue
+            ncmds = min(struct.unpack_from("<I", hdr, 16)[0], 4096)
+            sizeofcmds = struct.unpack_from("<I", hdr, 20)[0]
+            f.seek(base + hdr_size)
+            cmds = f.read(min(sizeofcmds, max(0, file_size - (base + hdr_size)), 4 * 1024 * 1024))
+            at = 0
+            for _ in range(ncmds):
+                if at + 8 > len(cmds):
+                    break
+                cmd, size = struct.unpack_from("<II", cmds, at)
+                if cmd in (LC_ENCRYPTION_INFO, LC_ENCRYPTION_INFO_64):
+                    if at + 20 > len(cmds):
+                        break
+                    off, length, cid = struct.unpack_from("<III", cmds, at + 8)
+                    found.append((base + off, length, cid))
+                if size < 8:
+                    break
+                at += size
+    return found
+
+
+def read_macho_plain(path):
+    """Read a Mach-O file while skipping any FairPlay-encrypted byte ranges on disk."""
+    file_size = os.path.getsize(path)
+    ranges = sorted((max(0, o), min(file_size, o + n))
+                    for o, n, cid in macho_encryption_from_file(path) if cid and n > 0)
+    if not ranges:
+        with open(path, "rb") as f:
+            return f.read()
+    merged = []
+    for s, e in ranges:
+        if s >= e:
+            continue
+        if merged and s <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+    chunks = []
+    pos = 0
+    with open(path, "rb") as f:
+        for s, e in merged:
+            if s > pos:
+                f.seek(pos)
+                chunks.append(f.read(s - pos))
+            chunks.append(b"\x00" * (e - s))
+            pos = e
+        if pos < file_size:
+            f.seek(pos)
+            chunks.append(f.read(file_size - pos))
+    return b"".join(chunks)
 
 
 def without_encrypted(data):
@@ -348,6 +437,8 @@ def resolve_app(path):
 
 def _scan_dir(root, label, native, strings):
     for folder, dirs, files in os.walk(root):
+        if "SC_Info" in dirs:
+            dirs.remove("SC_Info")
         dirs.sort()
         for name in sorted(files):
             full = os.path.join(folder, name)
@@ -359,10 +450,12 @@ def _scan_dir(root, label, native, strings):
             with open(full, "rb") as f:
                 head = f.read(8)
             if is_macho(head):
+                size = os.path.getsize(full)
+                native.append((rel, size, src))
+                strings += [(s, src, ok) for s, ok in binary_strings(read_macho_plain(full))]
+            elif low.endswith((".jsbundle", ".bundle")):
                 with open(full, "rb") as f:
-                    data = f.read()
-                native.append((rel, len(data), src))
-                strings += [(s, src, ok) for s, ok in binary_strings(without_encrypted(data))]
+                    strings += [(s, src, ok) for s, ok in binary_strings(f.read(), 4)]
             elif low.endswith(WEB_TEXT):
                 with open(full, "rb") as f:
                     text = f.read().decode("utf-8", "replace")
@@ -381,6 +474,7 @@ def collect(paths):
     Accepts APKs and, for iOS, an .app bundle directory (or /Applications/X.app
     holding an iPhone app under Wrapper/)."""
     native, strings = [], []
+    loaded = 0
     for path in paths:
         if isinstance(path, str) and os.path.isdir(path):
             app, wrapped = resolve_app(path)
@@ -388,6 +482,7 @@ def collect(paths):
                 print(f"  ! {os.path.basename(path)} is the Mac copy of an iPhone app — the store thinned it")
                 print("    for one device class; ios_bundle.py prints which (idiom 1 iPhone, 2 iPad)")
             _scan_dir(app, os.path.basename(app), native, strings)
+            loaded += 1
             continue
         if not zipfile.is_zipfile(path):
             print(f"  ! skipped (not a zip/apk): {path}")
@@ -395,6 +490,9 @@ def collect(paths):
         label = os.path.basename(path) if isinstance(path, str) else "<stream>"
         with zipfile.ZipFile(path) as z:
             _scan_zip(z, label, native, strings)
+        loaded += 1
+    if paths and loaded == 0:
+        raise ValueError(f"no readable APK or iOS .app bundle in {paths}")
     return native, strings
 
 
@@ -451,7 +549,7 @@ def report_native(native):
         print(f"                       ^ {src}")
 
 
-def report_sdk(strings):
+def extract_sdk(strings):
     counts, src = collections.Counter(), {}
     for text, where, _ in strings:
         m = re.match(r"^L(com|io|ai|org|net|dev)/([a-z0-9_]+)/([a-z0-9_]+)", text)
@@ -459,6 +557,11 @@ def report_sdk(strings):
             key = ".".join(m.groups())
             counts[key] += 1
             src.setdefault(key, where)
+    return counts, src
+
+
+def report_sdk(strings):
+    counts, src = extract_sdk(strings)
     print("\n## Third-party packages (package-prefix hits in the string table)")
     print("   ⚠️  This counts STRING HITS, not class definitions — it does not read")
     print("       class_defs. Treat the number as 'how loudly this package appears'.")
@@ -474,6 +577,19 @@ def report_sdk(strings):
 DART_PACKAGE = re.compile(r"package:([a-z][a-z0-9_]*)/")
 
 
+def extract_dart(strings):
+    counts, src = collections.Counter(), {}
+    libapp = False
+    for text, where, _ in strings:
+        if not where.endswith(("libapp.so", "App.framework/App")):
+            continue
+        libapp = True
+        for m in DART_PACKAGE.finditer(text):
+            counts[m.group(1)] += 1
+            src.setdefault(m.group(1), where)
+    return libapp, counts, src
+
+
 def report_dart(strings):
     """Every Dart package whose library URIs survive in libapp.so.
 
@@ -483,16 +599,7 @@ def report_dart(strings):
     measured on one app it stopped at `package:flutter/…` and missed a direct
     dependency — so this lists every name instead of a capped projection.
     """
-    counts, src = collections.Counter(), {}
-    libapp = False
-    for text, where, _ in strings:
-        # Android: lib/<abi>/libapp.so. iOS: Frameworks/App.framework/App.
-        if not where.endswith(("libapp.so", "App.framework/App")):
-            continue
-        libapp = True
-        for m in DART_PACKAGE.finditer(text):
-            counts[m.group(1)] += 1
-            src.setdefault(m.group(1), where)
+    libapp, counts, src = extract_dart(strings)
     print("\n## Dart packages in libapp.so (Flutter third-party stack)")
     if not libapp:
         print("  no libapp.so read — not a Flutter AOT app, or its ABI split was not supplied.")
@@ -508,7 +615,7 @@ def report_dart(strings):
     print("      and the app's own package appear too. Not measured on --obfuscate builds.")
 
 
-def report_host(strings):
+def extract_host(strings):
     counts, src = collections.Counter(), {}
     for text, where, _ in strings:
         for m in re.finditer(r"https?://[^\s\"'<>\\]+", text):
@@ -522,6 +629,11 @@ def report_host(strings):
                 continue
             counts[host] += 1
             src.setdefault(host, where)
+    return counts, src
+
+
+def report_host(strings):
+    counts, src = extract_host(strings)
     print("\n## Hosts — the cloud side of the feature")
     if not counts:
         print("  none found.")
@@ -575,6 +687,21 @@ def candidate_path(text):
     return text.split("#", 1)[0] if text.startswith("/") else None
 
 
+def extract_api(strings):
+    seen, fragments = {}, 0
+    for text, where, complete in strings:
+        if not complete:
+            fragments += 1
+            continue
+        path = candidate_path(text)
+        if not path:
+            continue
+        path = path.split("?", 1)[0]            # /api/v1/users?limit=10
+        if ENDPOINT.match(path):
+            seen.setdefault(path, where)
+    return seen, fragments
+
+
 def report_api(strings):
     """Endpoints, and ONLY where the whole string is the path.
 
@@ -589,17 +716,7 @@ def report_api(strings):
     bundles still give up their hosts and keyword hits; their paths are out of reach,
     and the report says so rather than guessing.
     """
-    seen, fragments = {}, 0
-    for text, where, complete in strings:
-        if not complete:
-            fragments += 1
-            continue
-        path = candidate_path(text)
-        if not path:
-            continue
-        path = path.split("?", 1)[0]            # /api/v1/users?limit=10
-        if ENDPOINT.match(path):
-            seen.setdefault(path, where)
+    seen, fragments = extract_api(strings)
     print("\n## API paths — read these as a FEATURE MAP, nothing more")
     if fragments:
         print(f"  ({fragments} strings rejected as possibly truncated — heuristic,")
@@ -624,13 +741,15 @@ def report_api(strings):
     print("     feature areas in your report; the raw list is not a deliverable.")
 
 
-def report_keyword(strings, terms, whole_word=False):
-    print(f"\n## Strings matching {terms}")
+def extract_keyword(strings, terms, whole_word=False):
     hits = collections.defaultdict(set)
-    low = [t.lower() for t in terms]
+    low = [t.lower() for t in terms if t]
+    if not low:
+        return low, hits
+    min_len = min(3, min(len(t) for t in low))
     patterns = [re.compile(r"(?<!\w)" + re.escape(t) + r"(?!\w)") for t in low] if whole_word else []
     for text, where, _ in strings:
-        if len(text) < 3:
+        if len(text) < min_len:
             continue
         t = text.lower()
         for index, term in enumerate(low):
@@ -641,13 +760,22 @@ def report_keyword(strings, terms, whole_word=False):
                 pos = t.find(term)
             if pos < 0:
                 continue
-            # Don't drop long lines — a minified bundle is one 200KB string and the
-            # old length cap threw every hit in it away. Show a window instead.
-            if len(text) <= 200:
+            # Center a snippet around the match whenever naive [:88] truncation
+            # would hide the matched term (including 89-200 char strings and
+            # 200KB minified bundles).
+            if len(text) <= 88:
                 hits[term].add((text, where))
             else:
-                start = max(0, pos - 40)
-                hits[term].add(("…" + text[start:pos + 60] + "…", where))
+                start = max(0, pos - 30)
+                prefix = "…" if start > 0 else ""
+                suffix = "…" if start + 86 < len(text) else ""
+                hits[term].add((prefix + text[start:start + 86] + suffix, where))
+    return low, hits
+
+
+def report_keyword(strings, terms, whole_word=False):
+    print(f"\n## Strings matching {terms}")
+    low, hits = extract_keyword(strings, terms, whole_word)
     if not any(hits.values()):
         print("  no matches — the vocabulary may differ, try shorter stems.")
         return
@@ -668,14 +796,64 @@ def main():
     ap.add_argument("--whole-word", action="store_true",
                     help="match literal keywords bounded by non-word characters (Unicode; underscore is a word character)")
     ap.add_argument("--section", help=f"comma-separated subset of {','.join(SECTIONS)}")
+    ap.add_argument("--json", action="store_true", help="print machine-readable JSON summary instead of text")
     a = ap.parse_args()
 
-    want = set(a.section.split(",")) if a.section else set(SECTIONS)
+    if a.section:
+        want = {s.strip() for s in a.section.split(",") if s.strip()}
+        unknown = sorted(want - set(SECTIONS))
+        if unknown:
+            ap.error(f"unknown --section: {', '.join(unknown)} (valid: {', '.join(SECTIONS)})")
+    else:
+        want = set(SECTIONS)
+
     try:
         native, strings = collect(a.apks)
     except ValueError as e:
         raise SystemExit(f"feature_probe: {e}")
     web = {w for _, w, _ in strings if w.lower().endswith(WEB_TEXT)}
+    terms = [t.strip() for t in a.keyword.split(",") if t.strip()] if a.keyword else []
+
+    if a.json:
+        payload = {
+            "tool": "feature_probe",
+            "inputs": [os.path.basename(p.rstrip("/")) for p in a.apks],
+            "strings_count": len(strings),
+            "native_count": len(native),
+            "h5_files_count": len(web),
+            "sections": sorted(want),
+        }
+        if "native" in want:
+            payload["native"] = [
+                {"lib": lib, "size_bytes": size, "source": src,
+                 "note": next((m for pat, m in LIB_MEANING if re.search(pat, lib, re.I)), "")}
+                for lib, size, src in sorted(native, key=lambda r: -r[1])
+            ]
+        if "sdk" in want:
+            c, s = extract_sdk(strings)
+            payload["sdk"] = [{"package": k, "hits": n, "source": s[k]} for k, n in c.most_common(20)]
+        if "dart" in want:
+            libapp, c, s = extract_dart(strings)
+            payload["dart"] = {"libapp_read": libapp,
+                               "packages": [{"name": k, "hits": c[k], "source": s[k]} for k in sorted(c)]}
+        if "host" in want:
+            c, s = extract_host(strings)
+            payload["hosts"] = [{"host": k, "hits": n, "source": s[k]} for k, n in c.most_common(20)]
+        if "api" in want:
+            seen, frags = extract_api(strings)
+            payload["api"] = {"fragments_rejected": frags,
+                              "paths": [{"path": p, "source": w} for p, w in sorted(seen.items())[:40]],
+                              "total_matched": len(seen)}
+        if terms and "keyword" in want:
+            low, hits = extract_keyword(strings, terms, a.whole_word)
+            payload["keywords"] = {
+                term: {"total": len(hits[term]),
+                       "matches": [{"text": t, "source": w} for t, w in sorted(hits[term])[:18]]}
+                for term in low
+            }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+
     print(f"# feature_probe — {len(a.apks)} file(s), {len(strings)} strings, {len(native)} native libs, "
           f"{len(web)} H5 files (.js/.html)\n")
     if not web:
@@ -698,8 +876,8 @@ def main():
         report_host(strings)
     if "api" in want:
         report_api(strings)
-    if a.keyword and "keyword" in want:
-        report_keyword(strings, [t.strip() for t in a.keyword.split(",") if t.strip()], a.whole_word)
+    if terms and "keyword" in want:
+        report_keyword(strings, terms, a.whole_word)
 
     print("\n## Before any of this becomes a claim")
     print("  Everything above is STATIC evidence: it proves the code is in the package,")

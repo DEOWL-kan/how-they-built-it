@@ -1,0 +1,35 @@
+name: Core Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install ffmpeg for video/image regressions
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Check Python 3.8 syntax compatibility
+        run: |
+          python3 -c '
+          import ast, pathlib
+          for p in sorted(pathlib.Path("scripts").glob("*.py")):
+              ast.parse(p.read_text(encoding="utf-8"), filename=str(p), feature_version=(3, 8))
+          '
+      - name: Run core Python regression suite
+        run: python3 scripts/test_regressions.py
+      - name: Validate and render example research report
+        run: |
+          python3 scripts/check_report.py examples/research/report.json
+          python3 scripts/render_report.py examples/research/report.json --stdout > /dev/null
+      - name: Check JS/MJS syntax
+        run: node --check scripts/web_probe.js tools/web-capture/*.mjs
