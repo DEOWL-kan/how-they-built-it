@@ -1,6 +1,6 @@
 {
   "name": "deowl-kan",
-  "description": "Skills from DEOWL-kan: evidence-first teardown of how competitor apps and web screens are built.",
+  "description": "Skills from DEOWL-kan: evidence-first product & UI teardown, unlimited competitor benchmarking, self-audit with personas, and AI-ready elevation specs.",
   "owner": {
     "name": "DEOWL-kan"
   },
@@ -8,7 +8,7 @@
     {
       "name": "how-they-built-it",
       "source": "./",
-      "description": "Reverse-engineer how a competitor's app or web screen is built: measured specs, evidence-tagged feature research, numbered walkthroughs."
+      "description": "Reverse-engineer how apps, web and desktop products are built, benchmark any number of competitors precisely, self-audit your own product with multi-persona walkthroughs, and output AI-ready elevation specs."
     }
   ]
 }

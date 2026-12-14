@@ -32,7 +32,22 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--web", action="store_true", help="Check optional Chromium backend without touching adb")
     mode.add_argument("--android-static", action="store_true", help="Check optional static tools without a device")
+    mode.add_argument("--ios", action="store_true", help="Check Mac iOS bundle inspection tools without adb")
     args = parser.parse_args()
+    if args.ios:
+        os_name, arch = platform.system(), platform.machine()
+        print(f"# preflight --ios ({os_name} {arch}, python {platform.python_version()})")
+        if os_name != "Darwin":
+            print("  note     Mac-installed iPhone app route requires Apple Silicon macOS;")
+            print("           recording/pixel analysis (frame_diff.py / image_probe.py) still works with ffmpeg.")
+        elif arch != "arm64":
+            print("  note     Intel Mac cannot install iPhone apps from the Mac App Store.")
+        else:
+            print("  ok       host     Apple Silicon macOS (Mac-installed iPhone apps readable)")
+        for tool in ("ffmpeg", "ffprobe", "xcrun", "rea"):
+            p = shutil.which(tool)
+            print(f"  {'ok      ' if p else 'optional'} {tool:<8} {p or 'unavailable'}")
+        return 0
     if args.android_static:
         for tool in ("apkanalyzer", "jadx", "java", "rea"):
             print("{}: {}".format(tool, shutil.which(tool) or "unavailable (optional)"))
@@ -73,20 +88,29 @@ def main():
         print("                    only needed to verify a DOWNLOADED package's versionCode;")
         print("                    pulling from the device does not need it")
 
+    device_attached = False
     if "adb" not in missing:
-        out = subprocess.run(["adb", "devices"], capture_output=True, text=True).stdout
-        devices = [l.split()[0] for l in out.splitlines()[1:] if l.strip().endswith("device")]
-        if devices:
-            print(f"  ok       device   {len(devices)} attached")
+        proc = subprocess.run(["adb", "devices"], capture_output=True, text=True)
+        if proc.returncode != 0:
+            print(f"  error    adb      `adb devices` exited {proc.returncode}: {proc.stderr.strip()}")
         else:
-            print("  none     device   no Android device in `adb devices` — recording, screenshots")
-            print("                    and package pulls need one; image_probe.py still works without")
+            devices = [l.split()[0] for l in proc.stdout.splitlines()[1:] if l.strip().endswith("device")]
+            if devices:
+                device_attached = True
+                print(f"  ok       device   {len(devices)} attached")
+            else:
+                print("  none     device   no Android device in `adb devices` — recording, screenshots")
+                print("                    and package pulls need one; image_probe.py still works without")
 
     if missing:
         print("\n  Not ready for an App teardown. Web teardowns only need a browser tool")
         print("  (see references/web.md); image_probe.py needs ffmpeg only.")
         sys.exit(1)
-    print("\n  ready.")
+    if device_attached:
+        print("\n  ready (tools + Android device).")
+    else:
+        print("\n  tools ready, no Android device attached — static, web, and recording analysis work;")
+        print("  connect a device for live Android capture.")
 
 
 if __name__ == "__main__":

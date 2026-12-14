@@ -2,12 +2,13 @@
 
 # how-they-built-it
 
-**You saw a screen or a feature you liked. This measures how it was actually built,
-and hands you numbers and evidence you can build from.**
+**Measure how great apps, web and desktop products are built — benchmark any number of
+competitors precisely, audit your own product through real user personas, and hand your
+coding/design LLM an executable spec to build something even better.**
 
 Claude Code and Codex plugin · `AGENTS.md` for any other agent · plain-Python scripts
 
-[中文说明](README.zh-CN.md) · Android · iOS (via an Apple Silicon Mac) · Web
+[中文说明](README.zh-CN.md) · Android · iOS (via an Apple Silicon Mac) · Web · Desktop
 
 ![license](https://img.shields.io/badge/license-MIT-blue)
 ![version](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FDEOWL-kan%2Fhow-they-built-it%2Fmain%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version)
@@ -19,21 +20,23 @@ Claude Code and Codex plugin · `AGENTS.md` for any other agent · plain-Python 
 
 ## Why not just look at it?
 
-Looking gets you "it uses a big photo and soft light": nobody can build from that, and
-it is **usually wrong**. A 2.7-second eased crossfade reads to the eye as "changes every
-2.5 seconds with a 0.6-second fade", a 4× error that reached a design doc before anyone
-measured it.
+Looking gets you "it uses a big photo and soft light" or "make the button clearer": nobody
+can build from that, and it is **usually wrong**. A 2.7-second eased crossfade reads to the
+eye as "changes every 2.5 seconds with a 0.6-second fade", a 4× error that reached a design
+doc before anyone measured it.
 
 | You want to know | How it gets answered |
 |---|---|
-| Is that background a video, a Lottie, or five JPEGs? | The package's asset inventory (APK, or an iPhone app on a Mac) |
-| How long is that transition, and what curve? | Per-frame difference over a screen recording |
-| Grain, or can I draw that gradient in CSS? | Neighbour-pixel statistics |
-| Will my text pass contrast on it? | Minimum contrast over every decoded pixel |
-| On-device or cloud? Which SDKs did they buy? | Native libraries, Dart packages, hosts and API paths in the package |
-| What exactly happens when I tap it? | A numbered walkthrough, one screenshot and clip per step |
+| Is that background a video, a Lottie, or five JPEGs? | Multi-APK or Mac-iOS bundle inventory (`apk_assets.py`, `ios_bundle.py`) |
+| How long is that transition, and what curve? | Integer-indexed per-frame diff (`frame_diff.py`, `--suggest-crop`, `--suggest-steps`) |
+| Grain, or CSS gradient? Will text pass contrast? | Bidirectional RGB neighbour stats + cropped full-pixel contrast (`image_probe.py`) |
+| What exact CSS changed on hover/focus/dark mode? | Two-state DOM/CSS snapshot diff (`web_probe.js` → `webProbeDiff`) |
+| On-device or cloud? Which SDKs / Dart packages / H5? | `feature_probe.py` + optional REA 7.0 (`decode-interface-builder`, Electron ASAR, H5, SQLite) |
+| How do 5 competitors compare, and where does OUR product lag? | Unlimited N-product decision matrix + self-audit & multi-persona walkthrough (`render_report.py`, `walkthrough.py`) |
 
-Anything that cannot be measured is labelled as inference. **That distinction is the point.**
+Anything that cannot be measured is labelled honestly. **And findings turn directly into an
+AI-Ready Elevation Spec (`references/ai-handoff-spec.md`) so an LLM builds something better,
+then gets verified with the exact same scripts.**
 
 ## Install
 
@@ -53,10 +56,11 @@ codex plugin add how-they-built-it@deowl-kan
 
 Start a new session afterwards. **Other agents** (Cursor, Windsurf, Gemini CLI, opencode,
 Amp…): clone the repo and tell the agent to read `AGENTS.md`. **No agent**: every script
-takes `--help`.
+takes `--help` and supports `--json`.
 
 Requirements: Python 3.8+ (standard library only) and `ffmpeg`/`ffprobe`; `adb` for
-Android devices. Nothing to `pip install`. `python3 scripts/preflight.py` says what is missing.
+Android devices. Nothing to `pip install`. Run `python3 scripts/preflight.py` (or `--ios`,
+`--web`, `--android-static`) to check what is ready.
 
 <details>
 <summary>By hand (clone + symlink, for changing the code)</summary>
@@ -69,27 +73,26 @@ ln -s "$PWD/how-they-built-it" ~/.claude/skills/how-they-built-it
 Use either the plugin or the symlink, not both: you would get two copies of the skill.
 </details>
 
-## Use it
+## Use it — four modes, Fast or Formal
 
-You don't learn commands. Say what you want; it hears one of three entry points.
+You don't learn commands. Say what you want; it routes into four modes (default **Fast mode**
+gives direct measured specs/matrices without form-filling; **Formal mode** validates
+`report.json` and renders zero-drift Markdown + offline HTML):
 
-| You say | You get |
-|---|---|
-| "how does XYZ build their login screen?" · "is that background a video?" | **One screen torn down**: mechanism and buildable numbers |
-| "I'm designing an empty state and I'm stuck" | **Three references** (web *and* app): what each does, where they agree and diverge, which fits you |
-| "we want auto-chaptering, research how others do it" · "is their transcription on-device?" | **One feature researched**: requirements, numbered walkthrough, feature and technical breakdown |
+| Mode | You say | You get |
+|---|---|---|
+| **A. Tear down a benchmark** | "tear down Linear's command palette / XYZ's login motion so our model can build a better one" | Measured tokens, state diffs, motion rhythm + **AI-Ready Rebuild & Elevation Spec** (`references/ai-handoff-spec.md`) |
+| **B. Precision research & matrix** | "benchmark how shipping apps do voice export — compare all distinct approaches" | **No cap of 3**: broad scan → mechanism-saturated deep dive → N-product decision matrix (`render_report.py --compare`) |
+| **C. Feature & tech teardown** | "research auto-chaptering: steps, limits, on-device vs cloud" | Requirements, numbered walkthrough with screenshots & **trimmed video clips**, feature & technical breakdown |
+| **D. Self-audit & persona critique** | "audit our own onboarding and walk through it as different user types to find fixes" | Objective self-baseline vs benchmarks + **3–5 high-contrast user personas** walking real screens (`[persona-sim]`) + prioritized fix spec |
 
-A prompt to paste:
-
-> Research how XYZ implements voice notes: show the steps with screenshots, tag every claim with its evidence, and tell me what we can build.
-
-It asks before downloading a package, before driving someone's app (that creates real
-data and can burn a free quota) and before extracting assets.
+Before downloading a free package, driving a competitor app, or invoking `npx rea-agents`,
+it asks **once up front** for clear scope and stop conditions.
 
 ## What you get
 
-Every claim carries its evidence, and the report ends with what was proven, what is only
-plausible, and what was not checked. From [a real web case](examples/web/wikipedia-case.md):
+Every factual claim carries its evidence tag, and reports end with PASS / PLAUSIBLE / SKIP.
+From [a real web case](examples/web/wikipedia-case.md):
 
 | Claim | Result |
 |---|---|
@@ -103,8 +106,8 @@ And measured answers for a screen. Asked what a login screen is made of:
 <img src="docs/apk-assets.svg" alt="apk_assets.py output: five bg_loop JPEGs under login, concluding the background is a crossfade not a video, plus a warning that onboarding and login assets are different screens" width="100%">
 
 It had been assumed to be video. It is five JPEGs and a crossfade, about 1.2 MB, which
-changes the production plan. The warning at the bottom is a mistake that happened twice:
-an `onboarding_*.mp4` credited to the login screen.
+changes the production plan. The warning at the bottom catches a mistake that happened twice:
+crediting `onboarding_*.mp4` to the login screen.
 
 <details>
 <summary>Motion rhythm and pixel analysis</summary>
@@ -115,10 +118,11 @@ Cycle 4.13 s against a known 4.20 s. It also reports what it cannot fix: the rec
 variable-rate, and 0.7% of samples look like duplicated frames, below the level that
 distorts segmentation.
 
-<img src="docs/image-probe.svg" alt="image_probe.py output: flat gradient with no grain, light source located, and white text failing WCAG contrast over the bright region" width="100%">
+<img src="docs/image-probe.svg" alt="image_probe.py output: flat gradient with no grain, light source located, and minimum full-pixel contrast over the bright glow" width="100%">
 
-Flat gradient, no grain, so CSS will do. White text passes over the dark part (12.40)
-and **fails over the glow (2.73)**.
+Flat gradient, no grain, so CSS will do. Over all decoded pixels (pitfall 33), `#FFFFFF`
+drops to **1.62** over the bright glow (`#86DAD3`) and `#8FA3A8` hits **1.00** (`#67ABA9`),
+flagging exactly where text needs a scrim or a `--crop` check over the real text band.
 
 </details>
 
@@ -129,152 +133,112 @@ and **fails over the glow (2.73)**.
 
 | Tag | Means |
 |---|---|
-| `[device]` | Watched it happen on a device. Cite the recording and time |
+| `[device]` | Watched on a device (cite recording & time) |
 | `[browser]` | Observed in a browser, page or network |
-| `[package]` | Traced to a named file. Proves those *bytes shipped*, never that the feature is live |
-| `[public-source]` | An official statement, with URL and date |
-| `[user-report]` | Someone's statement, with author, URL and date; not reproduced here |
-| `[inferred]` | The evidence does not carry the claim, even when several tags are present |
-
-Results are **PASS** (verified), **PLAUSIBLE** (inferred) or **SKIP** (not checked).
-Architecture conclusions ("their transcription runs in the cloud") stay PLAUSIBLE even
-with two tags: "no on-device library" plus "fails in airplane mode" does not rule out local
-inference gated behind a login check. Research targets a depth, L1–L5, and records what it
-actually reached.
+| `[package]` | Traced to a named file (proves *bytes shipped*, never that a feature is live) |
+| `[public-source]` | Official statement with URL and date |
+| `[user-report]` | User statement with author, URL and date; not reproduced here |
+| `[persona-sim]` | Grounded friction hypothesis from walking real screenshots/timings as a specific user persona |
+| `[inferred]` | Evidence does not carry the full claim (architecture conclusions stay `PLAUSIBLE`) |
 
 ```bash
-python3 scripts/check_report.py report.json                          # claims vs. evidence
-python3 scripts/check_report.py report.json --walkthrough steps.json  # each step's evidence
+python3 scripts/check_report.py report.json --walkthrough steps.json
+python3 scripts/render_report.py report.json --out /tmp/delivery
+python3 scripts/render_report.py --compare a.json b.json c.json d.json --self ours.json --out /tmp/matrix
 ```
-
-The checker rejects an inference marked PASS or a static-only runtime PASS. It checks
-structure and references, not truth.
 
 ## By hand
 
 ```bash
-# Android
-adb shell pm path com.example.app && adb pull <each path> .
-python3 scripts/apk_assets.py base.apk --screen login          # what a SCREEN is made of
-python3 scripts/feature_probe.py *.apk --keyword transcri       # what a FEATURE is made of
-python3 scripts/feature_probe.py *.apk --section dart           # Flutter: every Dart package
-
-# iOS: an iPhone app the user installed on an Apple Silicon Mac
+# Android / iOS / Desktop static inspection (all support --json)
+adb shell pm path com.example.app && adb pull <each path> /tmp/target/
+python3 scripts/apk_assets.py /tmp/target/*.apk --screen login
+python3 scripts/feature_probe.py /tmp/target/*.apk --keyword transcri,导出
 python3 scripts/ios_bundle.py "/Applications/XYZ.app"
-python3 scripts/feature_probe.py "/Applications/XYZ.app" --keyword transcri
 
-# Motion, pixels, walkthrough
+# Motion, pixels, two-state web diff, walkthrough & matrix
 python3 scripts/frame_diff.py rec.mp4 --suggest-crop
-python3 scripts/image_probe.py bg.png --grid 9x20 --contrast '#1E2C28'
-python3 scripts/walkthrough.py steps.json --out /tmp/walkthrough
+python3 scripts/frame_diff.py rec.mp4 --suggest-steps > /tmp/steps.json
+python3 scripts/image_probe.py bg.png --crop 1080x320+0+1400 --contrast '#FFFFFF,#1E2C28'
+python3 scripts/walkthrough.py /tmp/steps.json --report /tmp/report.json --out /tmp/walkthrough
+python3 scripts/render_report.py --compare a.json b.json c.json --self ours.json --out /tmp/matrix
 ```
 
 | Script | Settles |
 |---|---|
-| `preflight.py` | What is missing (ffmpeg, adb, device, optional tools), with install hints |
-| `apk_assets.py` | Video, Lottie or five JPEGs? Which screen owns each asset? |
-| `apk_profile.py` | Package and split inventory, manifest declarations (optional apkanalyzer) |
-| `feature_probe.py` | Native libs, SDKs, Dart packages, hosts, API paths, keywords; APK, bundled H5, or iOS `.app` |
-| `ios_bundle.py` | iOS bundle composition, Info.plist, privacy manifests, frameworks, FairPlay ranges |
-| `frame_diff.py` | How long, which easing, does it loop, where is the motion? |
-| `image_probe.py` | Grain or gradient? Where is the light? Minimum contrast? |
-| `web_probe.js` | A web page's resolved DOM, CSS and animation values |
-| `tools/web-capture` | Live HTTP/WS/SSE capture (optional, Node + Playwright) |
-| `walkthrough.py` | Numbered steps with a screenshot and clip each, as HTML and Markdown |
-| `check_report.py` | Evidence records and walkthroughs against the rules above |
-| `test_regressions.py` | One sample per bug this toolkit has had. Run it after any change |
+| `preflight.py` | Environment check (`--ios`, `--web`, `--android-static`, default Android) |
+| `apk_assets.py` | Multi-APK asset inventory, screen buckets, safe out-of-repo extraction (`--json`) |
+| `apk_profile.py` | Package/split inventory & manifest declarations (optional `apkanalyzer`) |
+| `feature_probe.py` | Native libs, SDKs, full Dart packages, hosts, API paths, keywords; APK, H5, iOS `.app` incl. RN `.jsbundle` (`--json`) |
+| `ios_bundle.py` | iOS bundle composition, Info.plist, privacy manifests, thinning idiom, FairPlay ranges (`--json`) |
+| `frame_diff.py` | Integer-indexed segments, loop rhythm, crop & draft walkthrough suggestions (`--json`) |
+| `image_probe.py` | Bidirectional RGB grain, light geometry, cropped full-pixel contrast (`--json`) |
+| `web_probe.js` | Resolved DOM, CSS, animations + **`webProbeDiff(before, after)`** two-state UI diff |
+| `tools/web-capture` | Optional HTTP/WS/SSE capture (Node + Playwright); offline `--import-har` & `--export-walkthrough` need no browser |
+| `walkthrough.py` | Numbered steps with screenshots, **trimmed video clips**, `[device]`/`[browser]`/`[self-audit]` tags & `[persona-sim]` notes |
+| `check_report.py` | Validates evidence links, capture refs, and walkthrough citations |
+| `render_report.py` | Zero-drift single report & unlimited N-product / `--self` comparison matrix (Markdown + offline HTML) |
+| `test_regressions.py` | Regression samples, each verified to fail without its fix |
 
-## Optional: pairing with REA
+## Pairing with REA (7.0+)
 
-[REA](https://github.com/morluto/rea) is an agent-facing reverse-engineering tool. This skill
-never installs it; [`references/rea.md`](references/rea.md) says when to hand off. Measured,
-the big gain is **iOS screens built with Interface Builder**: compiled nibs decode into a
-control tree with text, fonts, colours, constraints and action names, which the standard
-library cannot do. Native call tracing (Ghidra) could be the second; it is unverified. For
-Flutter dependency lists our own `--section dart` is more complete (138 packages, against
-REA's 27 on the same app).
+[REA](https://github.com/morluto/rea) (`rea-agents` CLI / MCP / `reverse-engineer-anything`
+skill) pairs cleanly with `how-they-built-it` without being required or auto-installed.
+`how-they-built-it` owns product benchmarking, runtime/UI/motion measurement, self-audit,
+and AI-ready specs; REA takes over at the static ceiling — **iOS Interface Builder nib UI
+trees** (verified), **Electron `app.asar` module/IPC graphs**, **H5 graphs & version diffs**,
+and **SQLite schemas / WASM / native xrefs**. See [`references/rea.md`](references/rea.md).
+**Non-negotiable boundary**: no Frida injection, patching, or API replay on competitors.
 
 ## What it can't do
 
-- **iOS** only through an iPhone app the user installed on an Apple Silicon Mac. Apps not offered
-  on the Mac, paid apps, and device-side work (iPhone recording frame rate, UI tree, network) are
-  unverified or out of reach. The Mac copy may be thinned for iPad. See [`references/ios.md`](references/ios.md).
-- **A string is not a feature.** Packages prove bytes shipped, not that a feature is live.
-  API paths come only from whole strings, so concatenated and minified URLs are invisible.
-- **No app network interception.** Pinning, and patching clients, are out of bounds; cloud-or-device
-  stays PLAUSIBLE unless something else proves it.
-- **Timing reads short** on eased transitions (2.16–2.38 s for a known 2.7 s); cycle length is steadier.
-  Resampled recordings duplicate frames, and the tool reports that rather than repairing it.
-- **Contrast wants a background**, not a screenshot; scrims change the shipping values.
-- **"Help me find" has never been run end to end**, and feature research on a real device has one run.
+- **iOS** package reading works through an iPhone app the user installed on an Apple Silicon
+  Mac (thinning may be iPhone or iPad). Device-side iPhone tooling (QuickTime FPS, XCUITest,
+  `rvictl`) is still unverified. See [`references/ios.md`](references/ios.md).
+- **A string is not a live feature.** Concatenated/minified API URLs and runtime-fetched H5
+  remain invisible to static string scanning.
+- **No app TLS interception.** Pinning bypass and client patching are out of bounds;
+  cloud-vs-on-device stays `PLAUSIBLE` without direct proof.
+- **Eased transition durations read slightly short** (cycle length is steadier); resampled
+  duplicate frames are reported, not fabricated away.
 
-Current status and every known gap: [`ROADMAP.md`](ROADMAP.md).
+Current status and gaps: [`ROADMAP.md`](ROADMAP.md).
 
 ## Boundaries
 
-This is for understanding **mechanisms** so you build your own thing better, not for taking anyone's work.
-
 | | |
 |---|---|
-| Analysing timing, colour, structure, asset types | ✅ |
-| Turning findings into your own spec and rebuilding it | ✅ |
-| Screenshots and frames for analysis | ✅ label them |
-| Downloading a free package from a public source | ⚠️ ask first, then check its version |
-| Reading an iPhone app the user installed on their Mac | ✅ plain files only; never the FairPlay range or purchase metadata |
-| Signing into the user's store account | ⛔ never |
-| Paid or region-locked apps | ⛔ never |
-| Shipping or committing a competitor's assets | ⛔ never |
-| Bypassing paywalls, patching clients, Frida, circumventing DRM | ⛔ never |
+| Analysing timing, colour, layout, states, structure, and plain bundle files | ✅ |
+| Producing AI-ready elevation specs, rebuilding, and self-auditing our own product | ✅ |
+| Screenshots & trimmed clips for analysis (stored outside the repo) | ✅ label them |
+| Reading a Mac-installed iPhone app or local desktop app | ✅ plain files only; never FairPlay ranges, `SC_Info`, or `iTunesMetadata.plist` |
+| Downloading a free APK from a public source / first-time `npx rea-agents` | ⚠️ ask first, verify version |
+| Signing into store accounts, paid/region-locked apps, shipping/committing competitor assets | ⛔ never |
+| Bypassing paywalls, patching clients, Frida on competitors, replaying discovered APIs | ⛔ never |
 
 ## Why trust it
 
-- **45 regression samples**, one per bug, each checked to fail with its fix removed: `python3 scripts/test_regressions.py`.
-- **[40 pitfalls](references/pitfalls.md)**, nearly all real mistakes, including the scripts' own. One `ble`
-  substring matched `drawable` and put 1976 of 2886 assets in the wrong bucket. Two entries record
-  fixes of ours that were wrong and were retracted.
-- **Triggering is measured**: 35/36 on the tuning set, 10/12 held out; a second 20-query holdout is
-  drafted and not yet run. Device-free validation: [record](evals/validation-2026-10-08.md).
+- **52 regression samples**, one per bug, verified to fail with fixes reverted: `python3 scripts/test_regressions.py` (guarded by GitHub Actions CI).
+- **[43 pitfalls](references/pitfalls.md)** with a task-routed quick index at the top so agents only read what applies to their current job.
+- **Triggering is tracked honestly**: historical 35/36 tuning + 10/12 holdout-1 + 76/76 post-adjustment regression across `trigger-eval` + `holdout` + `holdout-2` + `upgrade-trigger-cases` ([record](evals/validation-2026-10-08.md)); a fresh untouched 20-query `evals/trigger-eval-holdout-3.json` covers the new 1.3.0 modes and is ready for blind evaluation.
 
 ## Updating
 
 | Installed as | Update with |
 |---|---|
-| Claude Code plugin | `claude plugin marketplace update deowl-kan`, then `claude plugin update how-they-built-it@deowl-kan` (or auto-update in `/plugin`) |
+| Claude Code plugin | `claude plugin marketplace update deowl-kan`, then `claude plugin update how-they-built-it@deowl-kan` |
 | Codex plugin | `codex plugin marketplace upgrade deowl-kan` |
 | Clone + symlink | `git -C <clone> switch main && git -C <clone> pull --ff-only` |
 
-Then start a new session. Changes: [`CHANGELOG.md`](CHANGELOG.md). Plugins update when the version changes.
-
-## FAQ
-
-<details><summary>Does it work on iOS?</summary>
-
-Partly. If the app is offered on the Mac App Store as an iPhone app, the user installs it and the
-scripts read its bundle. Otherwise you get recording and pixel analysis only. See `references/ios.md`.
-</details>
-
-<details><summary>Do I need a device?</summary>
-
-No. Web products, packages and recordings work without one. Runtime claims then stay SKIP.
-</details>
-
-<details><summary>Does it download anything or touch my accounts?</summary>
-
-Never on its own. It asks before downloading a package or driving an app, and never signs into a store account.
-</details>
-
-<details><summary>Why is SKILL.md in Chinese?</summary>
-
-It was written that way. `AGENTS.md` carries the same rules in English, and agents read both.
-The references and examples are mostly Chinese.
-</details>
+Then start a new session. Changes: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Docs
 
 [`SKILL.md`](SKILL.md) workflow · [`AGENTS.md`](AGENTS.md) rules for any agent ·
-[`references/`](references/): `pitfalls`, `feature-research`, `research-workflow`, `evidence-format`,
-`android`, `ios`, `web`, `apk-analysis`, `code-tracing`, `rea` ·
-[`examples/`](examples/) (Chinese) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CHANGELOG.md`](CHANGELOG.md)
+[`references/`](references/): `pitfalls`, `ai-handoff-spec`, `self-audit-personas`,
+`feature-research`, `research-workflow`, `evidence-format`, `android`, `ios`, `web`,
+`desktop`, `apk-analysis`, `code-tracing`, `web-code-tracing`, `rea` ·
+[`examples/`](examples/) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CHANGELOG.md`](CHANGELOG.md)
 
 ## License
 

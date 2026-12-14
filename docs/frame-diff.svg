@@ -20,13 +20,13 @@
 <text x="18" y="273.0" fill="#c9d1d9" xml:space="preserve">  quiet   0.05 -&gt;   1.90   (1.85s)</text>
 <text x="18" y="290.0" fill="#c9d1d9" xml:space="preserve">  move    1.90 -&gt;   4.10   (2.20s)</text>
 <text x="18" y="307.0" fill="#c9d1d9" xml:space="preserve">  quiet   4.10 -&gt;   6.15   (2.05s)</text>
-<text x="18" y="324.0" fill="#c9d1d9" xml:space="preserve">  move    6.15 -&gt;   8.25   (2.10s)</text>
-<text x="18" y="341.0" fill="#c9d1d9" xml:space="preserve">  quiet   8.25 -&gt;  10.15   (1.90s)</text>
+<text x="18" y="324.0" fill="#c9d1d9" xml:space="preserve">  move    6.15 -&gt;   8.10   (1.95s)</text>
+<text x="18" y="341.0" fill="#c9d1d9" xml:space="preserve">  quiet   8.10 -&gt;  10.15   (2.05s)</text>
 <text x="18" y="358.0" fill="#c9d1d9" xml:space="preserve">  move   10.15 -&gt;  12.45   (2.30s)</text>
 <text x="18" y="375.0" fill="#c9d1d9" xml:space="preserve">  quiet  12.45 -&gt;  13.50   (1.05s)</text>
-<text x="18" y="409.0" fill="#c9d1d9" xml:space="preserve">  static segments: 4, mean 1.71s</text>
-<text x="18" y="426.0" fill="#c9d1d9" xml:space="preserve">  moving segments: 3, mean 2.20s</text>
-<text x="18" y="443.0" fill="#c9d1d9" xml:space="preserve">  cycle length:    mean 4.13s  ['4.05', '4.15', '4.20']</text>
+<text x="18" y="409.0" fill="#c9d1d9" xml:space="preserve">  static segments: 4, mean 1.75s</text>
+<text x="18" y="426.0" fill="#c9d1d9" xml:space="preserve">  moving segments: 3, mean 2.15s</text>
+<text x="18" y="443.0" fill="#c9d1d9" xml:space="preserve">  cycle length:    mean 4.13s  ['4.05', '4.00', '4.35']</text>
 <text x="18" y="477.0" fill="#8b949e" xml:space="preserve"># ground truth — this clip was generated, so the answer is known:</text>
 <text x="18" y="494.0" fill="#8b949e" xml:space="preserve">#   hold 1.50s + eased crossfade 2.70s, looping. cycle = 4.20s</text>
 </svg>

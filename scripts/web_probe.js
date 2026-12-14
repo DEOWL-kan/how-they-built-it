@@ -1,12 +1,15 @@
-/* Read-only page snapshot. Load in a browser, then call webProbe({selector}).
+/* Read-only page snapshot & two-state style diff.
+ * Load in a browser, then call webProbe({selector}) or webProbeDiff(before, after).
  * This is not a network capture tool or a complete design-token extractor. */
-(function () {
+(function (rootScope) {
   'use strict';
   const fields = ['display', 'position', 'color', 'background', 'font-family',
-    'font-size', 'font-weight', 'line-height', 'letter-spacing', 'padding',
-    'margin', 'border', 'border-radius', 'box-shadow', 'filter', 'backdrop-filter',
-    'transform', 'opacity', 'visibility', 'overflow', 'gap', 'flex-direction',
-    'justify-content', 'align-items', 'grid-template-columns'];
+    'font-size', 'font-weight', 'line-height', 'letter-spacing', 'font-variant-numeric',
+    'padding', 'margin', 'border', 'border-top-width', 'border-top-color',
+    'border-bottom-width', 'border-bottom-color', 'border-radius', 'box-shadow',
+    'filter', 'backdrop-filter', 'transform', 'transition', 'opacity', 'visibility',
+    'overflow', 'z-index', 'cursor', 'gap', 'flex-direction', 'justify-content',
+    'align-items', 'grid-template-columns'];
   const styles = (element, pseudo) => {
     const computed = getComputedStyle(element, pseudo);
     const values = Object.fromEntries(fields.map(key => [key, computed.getPropertyValue(key)]));
@@ -22,7 +25,7 @@
       return ['http:', 'https:'].includes(url.protocol) ? url.origin + url.pathname : url.protocol;
     } catch { return 'unavailable'; }
   };
-  window.webProbe = function ({selector = 'body', maxElements = 200} = {}) {
+  rootScope.webProbe = function ({selector = 'body', maxElements = 200} = {}) {
     const report = {
       schema_version: 1, kind: 'web-snapshot', observed_at: new Date().toISOString(),
       context: {url: locationOnly(location.href), viewport: {width: innerWidth, height: innerHeight},
@@ -89,4 +92,61 @@
     return JSON.parse(JSON.stringify(report, (key, value) =>
       typeof value === 'number' && !Number.isFinite(value) ? String(value) : value));
   };
-})();
+  if (typeof window !== 'undefined') window.webProbe = rootScope.webProbe;
+  // Compare two webProbe snapshots (e.g. default vs hover/focus/loading/dark/mobile)
+  // so designers and LLMs get exact changed CSS properties and geometry deltas.
+  function diffStyles(a, b) {
+    const out = {};
+    if (!a || !b) return out;
+    for (const key of fields) {
+      if (a[key] !== b[key]) out[key] = {before: a[key], after: b[key]};
+    }
+    return out;
+  }
+  function diffRect(a, b) {
+    if (!a || !b) return null;
+    const d = {};
+    for (const k of ['x', 'y', 'width', 'height']) {
+      const delta = Math.round(((b[k] || 0) - (a[k] || 0)) * 100) / 100;
+      if (Math.abs(delta) >= 0.5) d[k] = {before: a[k], after: b[k], delta};
+    }
+    return Object.keys(d).length ? d : null;
+  }
+  rootScope.webProbeDiff = function (before, after) {
+    const keyOf = el => (el.id ? '#' + el.id : el.path);
+    const mapA = new Map((before?.elements || []).map(el => [keyOf(el), el]));
+    const mapB = new Map((after?.elements || []).map(el => [keyOf(el), el]));
+    const changed = [], added = [], removed = [];
+    for (const [k, elB] of mapB.entries()) {
+      const elA = mapA.get(k);
+      if (!elA) { added.push({key: k, tag: elB.tag, rect: elB.rect}); continue; }
+      const style = diffStyles(elA.style, elB.style);
+      const beforePseudo = diffStyles(elA.pseudo?.before, elB.pseudo?.before);
+      const afterPseudo = diffStyles(elA.pseudo?.after, elB.pseudo?.after);
+      const rect = diffRect(elA.rect, elB.rect);
+      if (Object.keys(style).length || Object.keys(beforePseudo).length || Object.keys(afterPseudo).length || rect) {
+        changed.push({key: k, tag: elB.tag, ...(rect ? {rect} : {}), ...(Object.keys(style).length ? {style} : {}),
+          ...(Object.keys(beforePseudo).length ? {before: beforePseudo} : {}),
+          ...(Object.keys(afterPseudo).length ? {after: afterPseudo} : {})});
+      }
+    }
+    for (const [k, elA] of mapA.entries()) {
+      if (!mapB.has(k)) removed.push({key: k, tag: elA.tag});
+    }
+    const animKey = a => (a.name || 'anon') + '@' + a.target;
+    const animA = new Map((before?.animations || []).map(a => [animKey(a), a]));
+    const animB = new Map((after?.animations || []).map(a => [animKey(a), a]));
+    const animAdded = [...animB.entries()].filter(([k]) => !animA.has(k)).map(([, v]) => v);
+    const animRemoved = [...animA.entries()].filter(([k]) => !animB.has(k)).map(([, v]) => v);
+    return {
+      schema_version: 1,
+      kind: 'web-snapshot-diff',
+      context: {before: before?.context || null, after: after?.context || null},
+      summary: {changed_elements: changed.length, added_elements: added.length, removed_elements: removed.length,
+        added_animations: animAdded.length, removed_animations: animRemoved.length},
+      changed, added, removed,
+      animations: {added: animAdded, removed: animRemoved},
+    };
+  };
+  if (typeof window !== 'undefined') window.webProbeDiff = rootScope.webProbeDiff;
+})(typeof globalThis !== 'undefined' ? globalThis : window);

@@ -16,7 +16,9 @@ Usage:
 """
 import argparse
 import colorsys
+import json
 import os
+import shutil
 import statistics
 import subprocess
 import sys
@@ -32,8 +34,19 @@ def _run(cmd):
 
 def require_ffmpeg():
     for tool in ("ffmpeg", "ffprobe"):
-        if subprocess.run(["which", tool], capture_output=True).returncode != 0:
+        if not shutil.which(tool):
             sys.exit(f"{tool} not found on PATH. Install ffmpeg first.")
+
+
+def parse_crop(crop):
+    wh, _, xy = crop.partition("+")
+    w, h = (int(v) for v in wh.lower().split("x"))
+    parts = xy.split("+") if xy else []
+    x = int(parts[0]) if len(parts) >= 1 and parts[0] else 0
+    y = int(parts[1]) if len(parts) >= 2 and parts[1] else 0
+    if w <= 0 or h <= 0 or x < 0 or y < 0:
+        raise ValueError(f"invalid crop {crop!r}: expected WxH+X+Y")
+    return w, h, x, y
 
 
 def dimensions(path):
@@ -44,18 +57,27 @@ def dimensions(path):
     return int(w), int(h), pix
 
 
-def raw_rgb(path, w=None, h=None):
-    """Decode to raw RGB24, optionally rescaled. Returns (bytes, w, h)."""
+def raw_rgb(path, w=None, h=None, crop=None):
+    """Decode first frame to raw RGB24, optionally cropped and rescaled."""
     with tempfile.NamedTemporaryFile(suffix=".raw", delete=False) as f:
         tmp = f.name
-    vf = f"scale={w}:{h}" if w and h else None
+    filters = []
+    if crop:
+        cw, ch, cx, cy = parse_crop(crop)
+        filters.append(f"crop={cw}:{ch}:{cx}:{cy}")
+    if w and h:
+        filters.append(f"scale={w}:{h}")
     cmd = ["ffmpeg", "-loglevel", "error", "-i", path]
-    if vf:
-        cmd += ["-vf", vf]
-    cmd += ["-f", "rawvideo", "-pix_fmt", "rgb24", tmp, "-y"]
-    _run(cmd)
-    data = open(tmp, "rb").read()
-    os.unlink(tmp)
+    if filters:
+        cmd += ["-vf", ",".join(filters)]
+    cmd += ["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", tmp, "-y"]
+    try:
+        _run(cmd)
+        with open(tmp, "rb") as fh:
+            data = fh.read()
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
     return data
 
 
@@ -63,33 +85,54 @@ def hexof(r, g, b):
     return "#%02X%02X%02X" % (r, g, b)
 
 
-def luminance(hexv):
+def luminance_rgb(r, g, b):
     def ch(v):
         v /= 255.0
         return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
-    r, g, b = (int(hexv[i:i + 2], 16) for i in (1, 3, 5))
     return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
 
 
+def luminance(hexv):
+    r, g, b = (int(hexv[i:i + 2], 16) for i in (1, 3, 5))
+    return luminance_rgb(r, g, b)
+
+
+def contrast_lums(l1, l2):
+    hi, lo = (l1, l2) if l1 >= l2 else (l2, l1)
+    return (hi + 0.05) / (lo + 0.05)
+
+
 def contrast(a, b):
-    l1, l2 = sorted((luminance(a), luminance(b)), reverse=True)
-    return (l1 + 0.05) / (l2 + 0.05)
+    return contrast_lums(luminance(a), luminance(b))
 
 
 def grain_report(data, w, h):
-    """Horizontal neighbour deltas on the green channel.
+    """Horizontal and vertical neighbour max-channel RGB deltas.
 
     Why this matters: a PNG can be large for two very different reasons — it
     carries grain/texture, or it is a smooth diagonal gradient (which defeats
-    PNG row filters). File size alone cannot tell you which. Neighbour deltas
-    can: a flat gradient has almost no delta >= 3, real grain has plenty.
+    PNG row filters). File size alone cannot tell you which. Checking both axes
+    across all three RGB channels catches vertical stripes in R/B and horizontal
+    banding that a single-axis green-channel scan missed.
     """
     diffs = []
-    step = max(1, h // 300)
-    for y in range(0, h, step):
+    ystep = max(1, h // 300)
+    xstep = max(1, w // 300)
+    for y in range(0, h, ystep):
         base = y * w * 3
         for x in range(w - 1):
-            diffs.append(abs(data[base + x * 3 + 1] - data[base + (x + 1) * 3 + 1]))
+            p = base + x * 3
+            diffs.append(max(abs(data[p] - data[p + 3]),
+                             abs(data[p + 1] - data[p + 4]),
+                             abs(data[p + 2] - data[p + 5])))
+    stride = w * 3
+    for x in range(0, w, xstep):
+        for y in range(h - 1):
+            p = y * stride + x * 3
+            q = p + stride
+            diffs.append(max(abs(data[p] - data[q]),
+                             abs(data[p + 1] - data[q + 1]),
+                             abs(data[p + 2] - data[q + 2])))
     if not diffs:
         return None
     mean = sum(diffs) / len(diffs)
@@ -105,14 +148,14 @@ def grain_report(data, w, h):
     return mean, sd, nonzero, ge3, verdict
 
 
-def grid_report(path, gw, gh):
+def grid_report(path, gw, gh, crop=None):
     """Downsample to a tiny grid and print it — reveals gradient geometry.
 
     Reading a 9x20 grid of hex values tells you instantly whether the light is
     centred or hugging an edge, and whether the bottom shifts neutral (a common
     trick: baking the button-area scrim straight into the background gradient).
     """
-    data = raw_rgb(path, gw, gh)
+    data = raw_rgb(path, gw, gh, crop=crop)
     rows = []
     for y in range(gh):
         row = []
@@ -156,7 +199,10 @@ def peak_role(peak_hex, cells):
     it to the image average, not assumed.
     """
     mean_l = statistics.mean(luminance(c) for c in cells)
-    if luminance(peak_hex) > mean_l:
+    pl = luminance(peak_hex)
+    if abs(pl - mean_l) < 1e-6:
+        return "uniform luminance — flat colour or equal-brightness surface"
+    if pl > mean_l:
         return "light source / glow — brighter than the image average"
     return ("deepest tint, darker than the image average — on a light "
             "background this is the FAR END of the ramp, not the light")
@@ -167,20 +213,96 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("image")
     ap.add_argument("--grid", default="9x20", help="downsample grid, e.g. 9x20 (default) or 0 to skip")
+    ap.add_argument("--crop", help="WxH+X+Y — crop to the region of interest (e.g. text band)")
     ap.add_argument("--contrast", help="comma-separated foreground hex colours to test against all decoded pixels")
     ap.add_argument("--hue", action="store_true", help="print HSL for sampled colours")
+    ap.add_argument("--json", action="store_true", help="print machine-readable JSON summary instead of text")
     a = ap.parse_args()
 
     require_ffmpeg()
-    w, h, pix = dimensions(a.image)
+    src_w, src_h, pix = dimensions(a.image)
+    if a.crop:
+        w, h, _, _ = parse_crop(a.crop)
+    else:
+        w, h = src_w, src_h
     size = os.path.getsize(a.image)
-    raw_bytes = w * h * (4 if "a" in pix else 3)
+    raw_bytes = src_w * src_h * (4 if "a" in pix else 3)
+
+    full = raw_rgb(a.image, crop=a.crop) if a.crop else raw_rgb(a.image)
+    g = grain_report(full, w, h)
+
+    grid_data = None
+    if a.grid and a.grid != "0":
+        gw, gh = (int(v) for v in a.grid.lower().split("x"))
+        if gw < 1 or gh < 1:
+            sys.exit(f"invalid --grid {a.grid!r}: width and height must be >= 1")
+        rows, small = grid_report(a.image, gw, gh, crop=a.crop) if a.crop else grid_report(a.image, gw, gh)
+        peak = saturation_peak(small, gw, gh)
+        role = None
+        if peak:
+            c, x, y, hx = peak
+            role = peak_role(hx, [hexof(small[i], small[i + 1], small[i + 2])
+                                  for i in range(0, gw * gh * 3, 3)])
+        corner_coords = {"top-left": (0, 0), "top-right": (gw - 1, 0),
+                         "bottom-left": (0, gh - 1), "bottom-right": (gw - 1, gh - 1),
+                         "centre": (gw // 2, gh // 2)}
+        corners = {}
+        corners_hsl = {}
+        for nm, (cx, cy) in corner_coords.items():
+            i = (cy * gw + cx) * 3
+            corners[nm] = hexof(small[i], small[i + 1], small[i + 2])
+            hh, ll, ss = colorsys.rgb_to_hls(small[i] / 255, small[i + 1] / 255, small[i + 2] / 255)
+            corners_hsl[nm] = {"h": round(hh * 360, 1), "s": round(ss * 100, 1), "l": round(ll * 100, 1)}
+        grid_data = {"gw": gw, "gh": gh, "rows": rows, "peak": peak, "role": role,
+                     "corners": corners, "corners_hsl": corners_hsl}
+
+    contrast_rows = []
+    if a.contrast:
+        colours = {full[i:i + 3] for i in range(0, len(full), 3)}
+        lum_map = [(rgb, luminance_rgb(rgb[0], rgb[1], rgb[2])) for rgb in colours]
+        for fg in [c.strip() for c in a.contrast.split(",") if c.strip()]:
+            fg_l = luminance(fg)
+            bg_rgb, bg_l = min(lum_map, key=lambda item: contrast_lums(fg_l, item[1]))
+            contrast_rows.append((fg, contrast_lums(fg_l, bg_l), hexof(*bg_rgb)))
+
+    if a.json:
+        payload = {
+            "tool": "image_probe",
+            "image": os.path.basename(a.image),
+            "width": src_w,
+            "height": src_h,
+            "analysed_width": w,
+            "analysed_height": h,
+            "crop": a.crop,
+            "pix_fmt": pix,
+            "size_bytes": size,
+            "grain": None if not g else {
+                "mean_delta": round(g[0], 3), "sd": round(g[1], 3),
+                "nonzero_ratio": round(g[2], 4), "ge3_ratio": round(g[3], 4), "verdict": g[4],
+            },
+            "gradient": None if not grid_data else {
+                "grid": f"{grid_data['gw']}x{grid_data['gh']}",
+                "chroma_peak": None if not grid_data["peak"] else {
+                    "x_pct": round(grid_data["peak"][1] / max(grid_data["gw"] - 1, 1) * 100, 1),
+                    "y_pct": round(grid_data["peak"][2] / max(grid_data["gh"] - 1, 1) * 100, 1),
+                    "hex": grid_data["peak"][3],
+                    "chroma": grid_data["peak"][0],
+                    "role": grid_data["role"],
+                },
+                "corners": grid_data["corners"],
+                "corners_hsl": grid_data["corners_hsl"] if a.hue else None,
+            },
+            "contrast": [{"fg": fg, "min_ratio": round(r, 2), "worst_bg": bg}
+                         for fg, r, bg in contrast_rows],
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+
     print(f"# {os.path.basename(a.image)}")
-    print(f"  {w}x{h}  {pix}  {size/1024:.0f} KB  (compression {raw_bytes/size:.1f}:1)")
+    crop_note = f"  crop {a.crop}" if a.crop else ""
+    print(f"  {src_w}x{src_h}  {pix}  {size/1024:.0f} KB  (compression {raw_bytes/size:.1f}:1){crop_note}")
     print("  NOTE: compression ratio alone does NOT prove grain — check the delta stats below.")
 
-    full = raw_rgb(a.image)
-    g = grain_report(full, w, h)
     if g:
         mean, sd, nonzero, ge3, verdict = g
         print(f"\n## Grain")
@@ -188,43 +310,28 @@ def main():
         print(f"  non-zero {nonzero*100:.1f}%   >=3 {ge3*100:.1f}%")
         print(f"  => {verdict}")
 
-    if a.grid and a.grid != "0":
-        gw, gh = (int(v) for v in a.grid.lower().split("x"))
-        rows, small = grid_report(a.image, gw, gh)
+    if grid_data:
+        gw, gh = grid_data["gw"], grid_data["gh"]
         print(f"\n## Gradient structure ({gw}x{gh} downsample)")
-        for row in rows:
+        for row in grid_data["rows"]:
             print("  " + "  ".join(row))
-        peak = saturation_peak(small, gw, gh)
-        if peak:
-            c, x, y, hx = peak
-            role = peak_role(hx, [hexof(small[i], small[i+1], small[i+2])
-                                  for i in range(0, gw * gh * 3, 3)])
-            print(f"\n  chroma peak: x={x}/{gw-1} ({x/(gw-1)*100:.0f}%), "
-                  f"y={y}/{gh-1} ({y/(gh-1)*100:.0f}%)  {hx}  chroma={c}")
-            print(f"  => {role}")
+        if grid_data["peak"]:
+            c, x, y, hx = grid_data["peak"]
+            print(f"\n  chroma peak: x={x}/{max(gw-1, 1)} ({x/max(gw-1, 1)*100:.0f}%), "
+                  f"y={y}/{max(gh-1, 1)} ({y/max(gh-1, 1)*100:.0f}%)  {hx}  chroma={c}")
+            print(f"  => {grid_data['role']}")
             print("  (edge-hugging + vertically offset reads as 'light'; centred reads as 'CSS')")
-        corners = {"top-left": (0, 0), "top-right": (gw-1, 0),
-                   "bottom-left": (0, gh-1), "bottom-right": (gw-1, gh-1),
-                   "centre": (gw//2, gh//2)}
         print()
-        for nm, (x, y) in corners.items():
-            i = (y * gw + x) * 3
-            print(f"  {nm:<13} {hexof(small[i], small[i+1], small[i+2])}")
+        for nm, hx in grid_data["corners"].items():
+            print(f"  {nm:<13} {hx}")
         if a.hue:
             print()
-            for nm, (x, y) in corners.items():
-                i = (y * gw + x) * 3
-                r, gg, b = small[i] / 255, small[i+1] / 255, small[i+2] / 255
-                hh, ll, ss = colorsys.rgb_to_hls(r, gg, b)
-                print(f"  {nm:<13} H{hh*360:6.1f}  S{ss*100:5.1f}  L{ll*100:5.1f}")
+            for nm, hsl in grid_data["corners_hsl"].items():
+                print(f"  {nm:<13} H{hsl['h']:6.1f}  S{hsl['s']:5.1f}  L{hsl['l']:5.1f}")
 
-    if a.contrast:
-        colours = {full[i:i + 3] for i in range(0, len(full), 3)}
-        cells = [hexof(*rgb) for rgb in colours]
+    if contrast_rows:
         print("\n## Contrast (all decoded RGB pixels; not an accessibility verdict)")
-        for fg in [c.strip() for c in a.contrast.split(",")]:
-            bg = min(cells, key=lambda c: contrast(fg, c))
-            worst = contrast(fg, bg)
+        for fg, worst, bg in contrast_rows:
             print(f"  {fg}  minimum pixel contrast {worst:5.2f}  at {bg}")
         print("  Use an opaque, composited background crop beneath the intended text.")
         print("  Text placement, size, overlays and transparency are not evaluated.")

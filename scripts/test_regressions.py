@@ -639,7 +639,7 @@ def test_research_report_preserves_evidence_boundaries():
         (lambda r: r["evidence"][0].update(locator={}), "locator"),
         (lambda r: r["evidence"][0].update(observed_at="yesterday"), "observed_at"),
         (lambda r: r["context"].update(achieved_depth="L1", gaps=[]), "gaps"),
-        (lambda r: r["questions"].append({"id": "q2", "text": "Unanswered?", "critical": True}), "q2"),
+        (lambda r: r["questions"].append({"id": "q3", "text": "Unanswered?", "critical": True}), "critical question q3 needs a claim"),
         (lambda r: r.update(evidence=[None]), "evidence[0]"),
     ]
     for mutate, diagnostic in mutations:
@@ -769,7 +769,7 @@ def test_timeline_matches_ffmpeg_not_raw_pts():
     import tempfile
     if not shutil.which("ffmpeg"):
         print("      (skipped: no ffmpeg)")
-        return
+        return "SKIPPED"
     with tempfile.TemporaryDirectory() as root:
         clip = os.path.join(root, "off.mp4")
         # black 1s, fade to white over 0.5s, hold; shifted so the first frame is at
@@ -807,7 +807,7 @@ def test_walkthrough_steps_have_pictures_and_the_right_frame():
         assert "inside the repo" in str(e), e
     if not shutil.which("ffmpeg"):
         print("      (skipped: no ffmpeg)")
-        return
+        return "SKIPPED"
     with tempfile.TemporaryDirectory() as root:
         # VFR: one black frame held 3s, then white — no frames in between
         for name, colour in (("a.png", "black"), ("b.png", "white")):
@@ -826,11 +826,17 @@ def test_walkthrough_steps_have_pictures_and_the_right_frame():
         page = open(os.path.join(out, "walkthrough.html"), encoding="utf-8").read()
         md = open(os.path.join(out, "walkthrough.md"), encoding="utf-8").read()
         assert page.count("<li>") == 2 and "&lt;Ask&gt;" in page and "<Ask>" not in page, page
-        assert 'src="rec.mp4#t=2.5,3.5"' in page, page
+        assert 'src="step01-clip.mp4"' in page, page
+        assert os.path.exists(os.path.join(out, "step01-clip.mp4")), "trimmed standalone clip missing"
+        assert not os.path.exists(os.path.join(out, "rec.mp4")), "full raw recording must not be copied by default"
         assert "1. **Open <Ask>**" in md and "2. **Send**" in md and "![步骤 1](step01.png)" in md, md
         pix = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", os.path.join(out, "step01.png"),
                               "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True).stdout
         assert pix and max(pix) < 40, "step 1 at 2.9s must be the black frame still on screen"
+        # --keep-full-video preserves legacy fragment playback when explicitly requested
+        out_full = walkthrough.build(os.path.join(root, "steps.json"), os.path.join(root, "out-full"), keep_full_video=True)
+        page_full = open(os.path.join(out_full, "walkthrough.html"), encoding="utf-8").read()
+        assert 'src="rec.mp4#t=2.5,3.5"' in page_full, page_full
 
 
 def test_plugin_manifest_version_skills_and_marketplaces_agree():
@@ -976,11 +982,11 @@ def test_apk_profile_manifest_and_incomplete_set():
 def test_apk_optional_tool_failure_timeout_and_output_limits():
     import apk_profile
     result = apk_profile.run_tool([sys.executable, "-c", "raise SystemExit(3)"])
-    assert result["status"] == "failed" and result["returncode"] == 3
-    result = apk_profile.run_tool([sys.executable, "-c", "import time; time.sleep(2)"], timeout=0.05)
-    assert result["status"] == "timeout"
+    assert result["status"] == "failed" and result["returncode"] == 3, result
+    result = apk_profile.run_tool([sys.executable, "-c", "import time; time.sleep(5)"], timeout=0.2)
+    assert result["status"] == "timeout", result
     result = apk_profile.run_tool([sys.executable, "-c", "print('x'*2048)"], limit=100)
-    assert result["status"] == "truncated" and len(result["stdout"]) <= 100
+    assert result["status"] == "truncated" and len(result["stdout"]) <= 100, result
     assert apk_profile.run_tool(["/nonexistent-fixture-tool"])["status"] == "unavailable"
     try:
         apk_profile.parse_manifest('<!DOCTYPE manifest [<!ENTITY x "value">]><manifest/>')
@@ -1032,18 +1038,248 @@ def test_capture_stream_evidence_links():
             locator[field] = old
 
 
+def test_frame_diff_segments_are_shift_invariant_and_crop_offset_is_accurate():
+    """pitfall 41 — floating-point timestamp diffs dropped 12 of 18 shifted positions
+    of an identical 2-sample move at 20 fps (`0.35 - 0.25 < 0.1`), and suggest_crop
+    must honour --crop offsets."""
+    fps = 20
+    for lead in range(3, 21):
+        vals = [0.0] * lead + [5.0, 5.0] + [0.0] * 4
+        diffs = [((i + 1) / fps, v) for i, v in enumerate(vals)]
+        runs = frame_diff.segments(diffs, fps, 0.1)
+        moves = [r for r in runs if r[0] == "move"]
+        assert len(moves) == 1, (lead, runs)
+    sw, sh = 10, 10
+    flat = bytearray(sw * sh)
+    moved = bytearray(sw * sh)
+    moved[0] = 255
+    # 100x100 crop starting at (+300, +400): top-left cell maps to 10x10+300+400
+    assert frame_diff.suggest_crop([bytes(flat), bytes(moved)], sw, sh, 100, 100, offset=(300, 400)) == (10, 10, 300, 400)
+    draft = frame_diff.suggest_steps([("quiet", 0.0, 1.0), ("move", 1.0, 2.5), ("quiet", 2.5, 4.0)], "rec.mp4")
+    assert len(draft["steps"]) == 2 and draft["steps"][1]["clip"] == [0.75, 2.75], draft
+
+
+def test_image_probe_catches_horizontal_and_rb_stripes_and_1x1_grid():
+    """pitfall 42 — horizontal stripes and red/blue vertical stripes must not read as
+    FLAT GRADIENT, and --grid 1x1 must not divide by zero."""
+    w, h = 16, 16
+    # Red/blue vertical stripes (green is always 0)
+    rb = bytes(c for _ in range(h) for x in range(w) for c in ((255, 0, 0) if x % 2 == 0 else (0, 0, 255)))
+    _, _, _, ge3_rb, v_rb = image_probe.grain_report(rb, w, h)
+    assert ge3_rb > 0.25 and "FLAT GRADIENT" not in v_rb, (ge3_rb, v_rb)
+    # Black/white horizontal stripes (every row is uniform horizontally)
+    hz = bytes(c for y in range(h) for _ in range(w) for c in ((0, 0, 0) if y % 2 == 0 else (255, 255, 255)))
+    _, _, _, ge3_hz, v_hz = image_probe.grain_report(hz, w, h)
+    assert ge3_hz > 0.25 and "FLAT GRADIENT" not in v_hz, (ge3_hz, v_hz)
+    # 1x1 grid via CLI with mocked ffmpeg must not ZeroDivisionError
+    from unittest.mock import patch
+    raw = bytes([20, 40, 60])
+    with patch.object(sys, "argv", ["image_probe.py", "bg.png", "--grid", "1x1", "--json"]), \
+         patch.object(image_probe, "require_ffmpeg"), \
+         patch.object(image_probe, "dimensions", return_value=(1, 1, "rgb24")), \
+         patch.object(image_probe.os.path, "getsize", return_value=3), \
+         patch.object(image_probe, "raw_rgb", return_value=raw):
+        out = _capture(image_probe.main)
+    import json
+    parsed = json.loads(out)
+    assert parsed["gradient"]["grid"] == "1x1" and parsed["gradient"]["chroma_peak"]["hex"] == "#14283C", parsed
+
+
+def test_feature_probe_chinese_short_keyword_window_rive_and_ios_jsbundle():
+    """pitfall 42 — 2-char Chinese keywords match, long-string matches stay visible in
+    snippet, libdriver.so is not flagged as Rive, iOS .app reads .jsbundle without
+    reading FairPlay ranges on disk, and ios_bundle does not classify .bin as ML."""
+    import plistlib
+    import tempfile
+    import ios_bundle
+    # Short Chinese keyword + match past col 88
+    rows = [("导出", "h5.js", True), ("x" * 110 + "TARGET_HIT_END", "app.so", True)]
+    out = _capture(feature_probe.report_keyword, rows, ["导出", "target_hit"])
+    assert "[导出] 1 match(es)" in out and "TARGET_HIT_END" in out, out
+    # libdriver.so must NOT be Rive; librive.so MUST be Rive
+    nat_out = _capture(feature_probe.report_native, [("libdriver.so", 10240, "a:libdriver.so"),
+                                                     ("librive.so", 20480, "a:librive.so")])
+    drv_line = next(ln for ln in nat_out.splitlines() if "KB  libdriver.so" in ln)
+    riv_line = next(ln for ln in nat_out.splitlines() if "KB  librive.so" in ln)
+    assert "vector animation" not in drv_line and "vector animation" in riv_line, (drv_line, riv_line)
+    # iOS .app: RN main.jsbundle is scanned, AssetManifest.bin is not ml model, and encrypted range is skipped on disk
+    with tempfile.TemporaryDirectory() as root:
+        app = os.path.join(root, "Demo.app")
+        os.makedirs(app)
+        with open(os.path.join(app, "Info.plist"), "wb") as f:
+            plistlib.dump({"CFBundleExecutable": "Demo", "CFBundleIdentifier": "t.demo"}, f)
+        macho_path = os.path.join(app, "Demo")
+        with open(macho_path, "wb") as f:
+            f.write(_tiny_macho(b"https://plain.example.io/ok", b"SECRET_CIPHER_BYTES"))
+        with open(os.path.join(app, "main.jsbundle"), "wb") as f:
+            f.write(b"\x00rn_custom_feature_flag\x00https://rn.example.io/v1\x00")
+        with open(os.path.join(app, "AssetManifest.bin"), "wb") as f:
+            f.write(b"\x00\x01\x02")
+        # Verify disk read skips the encrypted offset range entirely
+        enc_off, enc_len, cid = feature_probe.macho_encryption_from_file(macho_path)[0]
+        assert cid == 1 and enc_len > 0
+        plain = feature_probe.read_macho_plain(macho_path)
+        assert b"plain.example.io" in plain and b"SECRET_CIPHER_BYTES" not in plain
+        assert plain[enc_off:enc_off + enc_len] == b"\x00" * enc_len
+        native, strings = feature_probe.collect([app])
+        joined = " ".join(s for s, _, _ in strings)
+        assert "rn_custom_feature_flag" in joined and "SECRET_CIPHER_BYTES" not in joined, joined
+        ios_data = ios_bundle.inspect(app)
+        assert "ml model" not in ios_data["composition"], ios_data["composition"]
+
+
+def test_apk_assets_multi_apk_repo_guard_no_overwrite_and_xml_not_images():
+    """apk_assets — supports multiple APKs, refuses writing inside repo, avoids basename
+    overwrite collisions, and never labels XML-only login files as STATIC IMAGES."""
+    import tempfile
+    from unittest.mock import patch
+    with tempfile.TemporaryDirectory() as root:
+        a1 = os.path.join(root, "base.apk")
+        a2 = os.path.join(root, "split.apk")
+        with zipfile.ZipFile(a1, "w") as z:
+            z.writestr("res/layout/login_bg_1.xml", b"x" * 25000)
+            z.writestr("res/layout/login_bg_2.xml", b"y" * 25000)
+            z.writestr("res/drawable-xhdpi/login_icon.png", b"A" * 25000)
+        with zipfile.ZipFile(a2, "w") as z:
+            z.writestr("res/drawable-xxhdpi/login_icon.png", b"B" * 25000)
+            z.writestr("assets/paywall_badge.svga", b"C" * 25000)
+        a_xml = os.path.join(root, "xml_only.apk")
+        with zipfile.ZipFile(a_xml, "w") as z:
+            z.writestr("res/layout/login_bg_1.xml", b"x" * 25000)
+            z.writestr("res/layout/login_bg_2.xml", b"y" * 25000)
+        # XML-only loop-named login files must NOT say STATIC IMAGES or static imagery
+        with patch.object(sys, "argv", ["apk_assets.py", a_xml, "--screen", "login"]):
+            out_xml = _capture(apk_assets.main)
+        assert "STATIC IMAGES" not in out_xml and "static imagery" not in out_xml, out_xml
+        # Mixed APK with 1 png + 2 loop-named XMLs must NOT count XMLs as STATIC IMAGES crossfade
+        with patch.object(sys, "argv", ["apk_assets.py", a1, "--screen", "login"]):
+            out_mix = _capture(apk_assets.main)
+        assert "STATIC IMAGES" not in out_mix, out_mix
+        # Multi-APK inventory includes split.apk assets (incl. .svga)
+        with patch.object(sys, "argv", ["apk_assets.py", a1, a2, "--json"]):
+            import json
+            inv = json.loads(_capture(apk_assets.main))
+        assert inv["screens"]["paywall"]["assets"][0]["kind"] == "anim/json", inv
+        # Extracting into repo must be refused
+        try:
+            with patch.object(sys, "argv", ["apk_assets.py", a1, "--extract", "login_icon",
+                                            "--out", os.path.join(apk_assets.REPO, "bad-out")]):
+                apk_assets.main()
+            raise AssertionError("extracted inside repo")
+        except SystemExit as e:
+            assert "inside the repo" in str(e), e
+        # Duplicate basenames across splits must not overwrite each other
+        ext_dir = os.path.join(root, "extracted")
+        with patch.object(sys, "argv", ["apk_assets.py", a1, a2, "--extract", "login_icon", "--out", ext_dir]):
+            _capture(apk_assets.main)
+        files = sorted(os.listdir(ext_dir))
+        assert files == ["login_icon-2.png", "login_icon.png"], files
+
+
+def test_walkthrough_trims_clips_resolves_browser_source_and_renders_personas():
+    """pitfall 43 — browser walkthroughs must not be labelled [device], persona notes
+    render cleanly with [persona-sim], and bool/NaN timestamps are rejected."""
+    import json
+    import tempfile
+    import walkthrough
+    errs = walkthrough.check({"steps": [{"action": "bad", "at": True, "video": "a.mp4"}]})
+    assert any("finite seconds" in e for e in errs), errs
+    with tempfile.TemporaryDirectory() as root:
+        img = os.path.join(root, "shot.png")
+        with open(img, "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n")
+        rep = os.path.join(root, "report.json")
+        with open(rep, "w") as f:
+            json.dump({"evidence": [{"id": "e1", "source": "browser", "kind": "observation",
+                                     "locator": {"target": "https://x.test", "position": "step1"}}]}, f)
+        steps = os.path.join(root, "steps.json")
+        with open(steps, "w") as f:
+            json.dump({"title": "Web Search", "steps": [
+                {"action": "Type query", "result": "6 suggestions appear", "image": "shot.png", "evidence": "e1",
+                 "personas": [{"persona": "First-time user", "severity": "P1", "note": "Unclear if Enter submits"}]}
+            ]}, f)
+        out = walkthrough.build(steps, os.path.join(root, "out"), report_path=rep)
+        md = open(os.path.join(out, "walkthrough.md"), encoding="utf-8").read()
+        html_doc = open(os.path.join(out, "walkthrough.html"), encoding="utf-8").read()
+        assert "[browser] e1" in md and "[device]" not in md, md
+        assert "来自浏览器实测" in md and "[persona-sim]" in md and "First-time user" in html_doc, (md, html_doc)
+
+
+def test_render_report_single_and_unlimited_comparison_matrix_with_self():
+    """render_report — renders validated single report and unlimited N-product + --self
+    comparison matrix into Markdown and HTML without writing inside the repo."""
+    import copy
+    import json
+    import tempfile
+    import render_report
+    root_repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    base = json.load(open(os.path.join(root_repo, "examples", "research", "report.json"), encoding="utf-8"))
+    md_single, html_single = render_report.render_single(base)
+    assert "Self-authored research fixture" in md_single and "ev-e1" in html_single
+    # 4 competitors + self = 5 products (verifying no hardcoded limit of 3)
+    reports = []
+    for name in ("CompA", "CompB", "CompC", "CompD"):
+        r = copy.deepcopy(base)
+        r["context"]["product"] = name
+        reports.append(r)
+    ours = copy.deepcopy(base)
+    ours["context"]["product"] = "OurApp"
+    md_cmp, html_cmp = render_report.render_comparison(reports, self_report=ours)
+    for name in ("[OUR PRODUCT] OurApp", "CompA", "CompB", "CompC", "CompD"):
+        assert name in md_cmp and name in html_cmp, name
+    assert "Compared **5** product(s)" in md_cmp, md_cmp
+    try:
+        render_report.write_delivery(os.path.join(root_repo, "bad-delivery"), "x", md_cmp, html_cmp)
+        raise AssertionError("wrote inside repo")
+    except SystemExit as e:
+        assert "inside the repo" in str(e), e
+
+
+def test_web_probe_diff_detects_state_style_and_rect_changes():
+    """web_probe.js — webProbeDiff reports exact style property and rect changes between
+    two snapshots (e.g. default vs hover/focus/dark). Skips without node."""
+    import json
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        print("      (skipped: no node)")
+        return "SKIPPED"
+    probe_js = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web_probe.js")
+    code = (
+        "const fs=require('fs'), vm=require('vm');"
+        f"const ctx={{globalThis:{{}}}}; ctx.globalThis=ctx; vm.runInNewContext(fs.readFileSync({probe_js!r},'utf8'),ctx);"
+        "const a={context:{viewport:{width:1280,height:800}},elements:[{id:'btn',path:'body/child[0]',tag:'button',"
+        "rect:{x:10,y:20,width:100,height:40},style:{color:'rgb(0,0,0)',background:'rgb(255,255,255)',transform:'none'}}],animations:[]};"
+        "const b={context:{viewport:{width:1280,height:800}},elements:[{id:'btn',path:'body/child[0]',tag:'button',"
+        "rect:{x:10,y:20,width:100,height:44},style:{color:'rgb(255,255,255)',background:'rgb(0,0,0)',transform:'scale(0.98)'}}],"
+        "animations:[{target:0,name:'fade',play_state:'running'}]};"
+        "console.log(JSON.stringify(ctx.webProbeDiff(a,b)));"
+    )
+    out = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout
+    diff = json.loads(out)
+    assert diff["summary"]["changed_elements"] == 1 and diff["summary"]["added_animations"] == 1, diff
+    ch = diff["changed"][0]
+    assert ch["key"] == "#btn" and ch["style"]["transform"]["after"] == "scale(0.98)" and ch["rect"]["height"]["delta"] == 4, ch
+
+
 if __name__ == "__main__":
-    failed = 0
+    passed = failed = skipped = 0
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):
             try:
-                fn()
-                print(f"ok    {name}")
+                res = fn()
+                if res == "SKIPPED":
+                    skipped += 1
+                    print(f"skip  {name}")
+                else:
+                    passed += 1
+                    print(f"ok    {name}")
             except Exception as e:
                 # Not just AssertionError: a crash must read as FAIL too. A mutation
                 # that raised struct.error once printed nothing a grep would catch,
                 # which looks exactly like "the mutation did not apply".
                 failed += 1
                 print(f"FAIL  {name}  {type(e).__name__}: {e}")
-    print(f"\n{'all regression samples pass' if not failed else str(failed) + ' FAILED'}")
+    summary = f"{passed} passed, {skipped} skipped, {failed} failed"
+    print(f"\n{'all regression samples pass' if not failed else str(failed) + ' FAILED'} ({summary})")
     sys.exit(1 if failed else 0)

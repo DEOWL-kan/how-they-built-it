@@ -288,6 +288,10 @@ def validate_walkthrough(report, path):
         if not isinstance(step, dict):
             errors.append(where + ": expected an object")
             continue
+        if not str(step.get("action", "")).strip():
+            errors.append(where + ".action: every step needs an action")
+        if "at" not in step and "image" not in step:
+            errors.append(where + ": every step needs a picture (`at` or `image`)")
         ident = step.get("evidence")
         if not isinstance(ident, str) or not ident.strip():
             errors.append(where + ".evidence: every step needs the id of the evidence it shows")
@@ -298,6 +302,9 @@ def validate_walkthrough(report, path):
             continue
         if row.get("source") not in ("device", "browser") or row.get("kind") != "observation":
             errors.append(where + ".evidence: " + ident + " is not a device/browser observation")
+        step_src = step.get("source")
+        if step_src in ("device", "browser") and row.get("source") in ("device", "browser") and step_src != row.get("source"):
+            errors.append(where + ".source: step says " + step_src + " but evidence " + ident + " is " + str(row.get("source")))
         video = step.get("video") or spec.get("video")
         if video and ("at" in step or step.get("clip")):
             target = str((row.get("locator") or {}).get("target", ""))

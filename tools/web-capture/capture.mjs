@@ -8,11 +8,17 @@ export {Privacy, importHar} from './artifacts.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= path.join(here,'.browsers');
-const {chromium,firefox,webkit}=await import('playwright');
-const engines={chromium,firefox,webkit};
-const version=JSON.parse(fs.readFileSync(path.join(here,'node_modules/playwright/package.json'),'utf8')).version;
+let _pwCache=null;
+async function loadPlaywright() {
+  if(_pwCache)return _pwCache;
+  const {chromium,firefox,webkit}=await import('playwright');
+  const version=JSON.parse(fs.readFileSync(path.join(here,'node_modules/playwright/package.json'),'utf8')).version;
+  _pwCache={engines:{chromium,firefox,webkit},version};
+  return _pwCache;
+}
 
 export async function checkEnvironment(browserName="chromium") {
+  const {engines,version}=await loadPlaywright();
   if(!engines[browserName])throw Error("Unknown browser engine");
   const browser=await engines[browserName].launch();
   try {
@@ -23,6 +29,7 @@ export async function checkEnvironment(browserName="chromium") {
 }
 
 export async function startCapture({out,browserName="chromium",headless=true,viewport={width:1280,height:800},selector="body",...options}) {
+  const {engines,version}=await loadPlaywright();
   if(!engines[browserName])throw Error("Unknown browser engine");
   const store=new Artifacts(out,options);
   let browser;
@@ -166,12 +173,24 @@ export function validateJob(job) {
     const operations=['fill','click','press'].filter(k=>step[k]!==undefined);
     if(operations.length!==1||typeof step.selector!=='string'||!step.selector)throw Error('Step needs selector and exactly one fill/click/press operation');
     if(step.click!==undefined&&step.click!==true)throw Error('click must be true');
-    for(const key of ['fill','press','waitFor'])if(step[key]!==undefined&&typeof step[key]!=='string')throw Error(key+' must be text');
+    for(const key of ['fill','press','waitFor','waitForState'])if(step[key]!==undefined&&typeof step[key]!=='string')throw Error(key+' must be text');
+    if(step.waitForState!==undefined&&!['visible','hidden','attached','detached'].includes(step.waitForState))throw Error('waitForState must be visible|hidden|attached|detached');
   }
 }
 
+export function exportWalkthrough(captureDir, title='Web Capture Walkthrough') {
+  const actions=fs.readFileSync(path.join(captureDir,'actions.jsonl'),'utf8').split('\n').filter(Boolean).map(l=>JSON.parse(l));
+  const steps=actions.filter(a=>a.after?.screenshot||a.before?.screenshot).map(a=>({
+    action:a.description||a.action_id,
+    result:`status=${a.status}${a.end_ms!=null&&a.start_ms!=null?`, ${Math.round(a.end_ms-a.start_ms)}ms`:''}`,
+    source:'browser',
+    image:a.after?.screenshot||a.before?.screenshot,
+  }));
+  return {title, source:'browser', steps};
+}
+
 async function main() {
-  const {values}=parseArgs({options:{check:{type:'boolean'},job:{type:'string'},'import-har':{type:'string'},out:{type:'string'},browser:{type:'string'}}});
+  const {values}=parseArgs({options:{check:{type:'boolean'},job:{type:'string'},'import-har':{type:'string'},'export-walkthrough':{type:'string'},out:{type:'string'},browser:{type:'string'}}});
   if(values.check){console.log(JSON.stringify(await checkEnvironment(values.browser)));return;}
   if(values['import-har']){
     const {importHar}=await import('./artifacts.mjs');
@@ -179,7 +198,13 @@ async function main() {
     const result=await importHar(JSON.parse(fs.readFileSync(values['import-har'],'utf8')),values.out);
     console.log(JSON.stringify({out:result.out,requests:result.records.length}));return;
   }
-  if(!values.job)throw Error('Use --check, --job file.json, or --import-har file.har --out directory');
+  if(values['export-walkthrough']){
+    const spec=exportWalkthrough(values['export-walkthrough']);
+    if(values.out){fs.writeFileSync(values.out,JSON.stringify(spec,null,2));console.log(values.out);}
+    else console.log(JSON.stringify(spec,null,2));
+    return;
+  }
+  if(!values.job)throw Error('Use --check, --job file.json, --import-har file.har --out directory, or --export-walkthrough capture_dir');
   if(fs.statSync(values.job).size>1024*1024)throw Error('Job exceeds 1 MiB');
   const job=JSON.parse(fs.readFileSync(values.job,'utf8'));
   validateJob(job);
@@ -190,7 +215,7 @@ async function main() {
       if(step.fill!==undefined)await page.locator(step.selector).fill(step.fill,{timeout:10000});
       else if(step.click)await page.locator(step.selector).click({timeout:10000});
       else if(step.press)await page.locator(step.selector).press(step.press,{timeout:10000});
-      if(step.waitFor)await page.locator(step.waitFor).waitFor({state:'visible',timeout:10000});
+      if(step.waitFor)await page.locator(step.waitFor).waitFor({state:step.waitForState||'visible',timeout:10000});
     });
   } finally {await capture.stop();}
   console.log(JSON.stringify({out:capture.store.out,requests:capture.store.records.length}));

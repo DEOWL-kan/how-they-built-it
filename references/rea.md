@@ -1,93 +1,55 @@
-# REA：可选的深挖工具
+# REA：与 `how-they-built-it` 的深度协同指南
 
-[REA](https://github.com/morluto/rea)（MIT，npm `rea-agents`）是一个面向 Agent 的逆向 MCP/CLI，
-能做 JS 应用模块图、Dart AOT 字符串池、JADX 方法追踪和原生二进制反编译。
-本技能**不依赖、不安装**它：核心脚本仍只用标准库。只有本技能的静态脚本到了上限，才换 REA 接着查。
+[REA（Reverse Engineer Anything）](https://github.com/morluto/rea)（MIT，npm `rea-agents`，上游已演进至 7.0+，同时提供 `reverse-engineer-anything` Skill、MCP Server 和 CLI）是一套面向 Agent 的深水区逆向取证引擎。
 
-**实测状态**（2026-10-14，`npx rea-agents@latest` = 6.5.0，未全局安装、未跑 `setup`）：
+本技能**不强制依赖、不自动安装** REA：核心脚本始终保持 Python 3.8+ 纯标准库。但当用户同时安装了 REA（MCP 或 CLI）时，两者形成 **1+1>2 的双引擎协同**。
 
-| 命令 | 结果 | 样本 |
+---
+
+## 1. 双 Skill 共存时的主从关系（防触发打架）
+
+| 用户的真实目标 | 主控 Skill | REA 的角色 |
 |---|---|---|
-| `analyze-javascript-application` + `trace-application-feature` | ✅ 能跑 | 自制 3 文件 H5 |
-| `identify-flutter-build` / `inspect-dart-aot` | ✅ 能跑，依赖清单被截断（见下）；完整清单改用我方 `feature_probe.py --section dart` | 自有 Flutter release APK |
-| `decode-interface-builder`（2026-10-20） | ✅ 能跑：64 个 nib、3027 个节点、904 条连线（outlet / target-action） | Mac 上已装的一个原生 iPhone App |
-| `search-android-classes` 等 Android 命令 | ⛔ 未验证：光有 `jadx` 不够，还要另外提供 `jadx-headless-mcp 0.7.1` JAR 并设 `REA_JADX_MCP_JAR` | — |
-| `xrefs` / `trace --provider ghidra` | ⛔ 未验证：本机没有 Ghidra | — |
+| **竞品对比、找标杆、产品调研、UI/动效拆解、我方产品体验体检、产出重构规格** | **`how-they-built-it`** | 作为深水区取证子引擎，只在静态脚本碰到天花板时介入回答具体技术问题 |
+| **已经拿到 APK/ASAR/二进制，单纯要反编译、追调用链、做协议/格式逆向** | **`reverse-engineer-anything` (REA)** | 直接完成技术逆向任务 |
+| **读我方自己的源码** | 普通代码阅读 | 两者都不用 |
 
-版本变化快，用之前先跑 `rea --help` 确认命令还在。
+> **分工一句话**：`how-they-built-it` 管 **产品问题、横向对比、运行态实测（视觉/动效/录屏/Web 交互）、AI-Ready 重构规格与我方体检**；`REA` 管 **把黑盒安装包/桌面包/数据库拆成白盒结构**。
 
-## 配合 REA 有没有质的提升
+---
 
-**分场景看，只有两处是质变；其余是锦上添花、不如我方，或者还没验证。** REA 和本技能一样只做静态分析，
-「功能是否上线、运行时走哪条路」仍然要真机，这一点它改变不了。
+## 2. 四大真正带来质变的协同场景
 
-| 场景 | 提升 | 依据 |
-|---|---|---|
-| **iOS 用 nib/storyboard 做的界面** | ⭐ **质变** | `decode-interface-builder` 把编译后的 nib 解成控件树：类名、文字、字体、颜色、约束、outlet 和按钮绑定的方法名。标准库做不到。⚠️ 只覆盖 Interface Builder 做的界面；SwiftUI、纯代码、Flutter 界面没有 nib；默认 64 个文件封顶（`--max-documents` 可调） |
-| **原生库是否真的被业务调用**（如 onnxruntime） | ⭐ 可能质变，**未验证** | Ghidra 驱动的 xrefs/trace 能回答「包里有」到「代码里调了」之间的空白；本机没有 Ghidra，没跑过 |
-| H5 / 网页包 | 增量 | 模块图和字面量接口能出来；拼接出来的 URL 一样看不到 |
-| Flutter 依赖清单 | ✖ 不如我方 | REA 只返回字母序前 500 条（实测 27 个包），我方 `--section dart` 对原始字节 138/138 |
-| Android Java/Kotlin 代码 | 未验证 | 要另配 `jadx-headless-mcp` JAR；我方已有直接用 JADX 的流程（`code-tracing.md`） |
+基于实测（REA 6.5.0，2026-10-14 / 10-20）与上游 7.0 能力清单（未在本机实跑的标注「按需实测」）：
 
-## 什么时候用
+| 场景 | 本仓库核心脚本的天花板 | 交给 REA 带来的质变 | 典型命令 / MCP 能力 |
+|---|---|---|---|
+| **① iOS UI 拆解（Interface Builder）** | `ios_bundle.py` 看不到 nib 内部控件树 | ⭐ **已实测质变**：把编译后 `.nib`/`.storyboardc` 解成控件树（类名、文案、字体、颜色、约束、outlet、按钮方法名），直接补全 iOS UI 重构规格 | `rea decode-interface-builder "/Applications/X.app/Wrapper/Y.app"`（默认 64 文件封顶，可用 `--max-documents` 调大；SwiftUI/Flutter/纯代码界面无 nib） |
+| **② 桌面端 Electron / ASAR** | 核心脚本无专用桌面 JS 打包解析 | ⭐ **直接解锁桌面端**（按需实测）：解析 Electron `app.asar` 模块图、前端路由、preload/IPC 通道与功能种子追踪 | `analyze_javascript_application` + `trace_application_feature`（见 `references/desktop.md`） |
+| **③ 混合 App（随包 H5）+ 版本演进对比** | `feature_probe.py` 扫 H5 文本但刻意不从压缩 JS 抠路径 | H5 模块图 + 字面量 `fetch`/`EventSource`/`WebSocket` 识别（已实测）；同产品新旧版静态改动对比（按需实测） | `analyze_javascript_application` / `compare_application_versions`（⚠️ 拼接 URL 同样识别不到） |
+| **④ 本地存储模型 + 原生/WASM/JADX 深追** | `feature_probe.py` 只知道打包了 sqlite/onnx，不知表结构和业务是否真调用 | 看随包或自有 SQLite 的 **表结构/Schema**（做离线缓存架构调研极有用）、WASM 导出、JADX 方法追踪、Ghidra 原生 xrefs（均按需实测，依赖本机工具如 Ghidra/WABT/JADX JAR） | `inspect_sqlite_database` / `inspect_wasm_artifact` / `xrefs`（⚠️ 原生调用链属于 **L3 实现链路**，不是 L4） |
 
-| 我方脚本的上限 | REA 能补什么 | 命令 |
-|---|---|---|
-| `feature_probe.py` 读到了 H5，但只给 host/关键词；从压缩后的 JS 长行里不抠路径（pitfalls 第 23、35 条） | 模块图、路由、API、字符串种子的可达追踪 | 先把 H5 目录解到**仓库外**的临时目录，`rea analyze-javascript-application <目录> --json > app.json`，再按其文档构造种子跑 `rea trace-application-feature` |
-| Flutter 想知道 Dart SDK 构建信息 | 快照哈希、引擎 build-id（依赖清单用我方 `feature_probe.py --section dart`，更全） | `rea identify-flutter-build <含 lib/<abi>/libapp.so 的 APK>` |
-| iOS 界面是 nib/storyboard 做的 | 控件树、文字、字体、颜色、约束、按钮方法名 | `rea decode-interface-builder "/Applications/X.app/Wrapper/Y.app"`（见 `ios.md`） |
-| `code-tracing.md` 里手工跑 JADX | 封装好的类、方法搜索和引用追踪（未验证，需另配 JAR） | `rea inspect-android-package` / `search-android-classes` / `inspect-android-method` / `trace-android-references` |
-| 「包里有 onnxruntime」以后，想知道业务代码是否调用它 | 原生库的 xrefs 和调用追踪（L4） | `rea xrefs` / `rea trace` 加 `--provider ghidra`，需要本机已有的 Ghidra |
+**反过来，这几件事继续用我们自己的脚本更好**：
+- **Flutter 完整 Dart 依赖清单**：用 `feature_probe.py --section dart`（同一 App 实测拿全 138/138 个包，REA `inspect-dart-aot` 按字母序 500 条截断只出 27 个）；REA 适合补 `identify-flutter-build` 拿快照哈希与引擎 build-id。
+- **视觉、动效、对比度、操作路径与横向决策矩阵**：全部在 `how-they-built-it` 内完成。
 
-## 怎么搭配
+---
 
-**两种接法，都由用户决定：**
+## 3. 怎么接 & 轻量证据回流（不搞重型审批表）
 
-- **MCP（推荐常用的人）**：用户自己跑 `npx rea-agents setup`，它会改 Agent 配置、注册 REA 的 MCP 工具，重启 Agent 后生效。
-  之后 Agent 可以直接调 `analyze_javascript_application`、`trace_application_feature`、`identify_flutter_build`、
-  `inspect_dart_aot` 等工具（MCP 名就是 CLI 命令名把 `-` 换成 `_`；本仓库只实测过 CLI）。
-- **CLI（临时用）**：`npx -y rea-agents@latest <命令>`。这会下载并运行一个 npm 包，⚠️ 第一次用前先问用户。
+- **MCP（推荐常用）**：用户自行运行 `npx rea-agents setup` 注册 REA MCP 后，Agent 在 `how-they-built-it` 流程里直接按需调用当前连接实际暴露的 REA 只读工具（工具名与参数以当前 MCP schema 为准，不盲猜命名）。
+- **CLI（临时用）**：`npx -y rea-agents@latest <命令>`（首次下载运行前先征求用户同意；REA 7.0 对 Node 版本有要求，先看本机 `node -v` 与 `rea doctor`）。
+- **怎么回流到报告**：
+  - 按**原始证据来源**标标签，而不是把所有 REA 结果一刀切塞进 `[package]`：安装包/ASAR/随包资源 → `[package]`；网页公开脚本 → `[browser]`；历史 HAR → 标明历史导入，不冒充本次现场观察；
+  - 定位里简洁写明 **`REA:<工具名>` + 目标文件/符号 + 是否部分覆盖（如 `truncated`/`partial`）** 即可，不需要额外填一堆官僚元字段。
+  - ⚠️ 静态调用链、模块图、控件树依然只证明“代码/布局在包里”，是否对当前用户生效仍需运行观察确认。
 
-**什么时候交给 REA：** 在本技能的流程里，静态脚本到上限时 `feature_probe.py` 会提示下一步：
+---
 
-1. **抬头 H5 文件数大于 0** → 把 H5 解到仓库外，再交给 REA 看模块和接口：
-   ```bash
-   unzip -q base.apk 'assets/*' -d /tmp/h5-target          # 离线包 zip 再解一层
-   rea analyze-javascript-application /tmp/h5-target/assets/<H5 所在目录> --json > app.json
-   ```
-   追踪某个字符串（比如 `retriever_info`），按 REA 文档用 `app.json` 构造输入跑 `trace-application-feature`。
-2. **有 `libapp.so`（Flutter）** → 依赖清单用 `feature_probe.py --section dart`（完整）；要快照哈希和引擎信息再用 `rea identify-flutter-build`。
-3. **想知道原生库是否被业务调用** → 用户本机有 Ghidra 时才走 `rea xrefs`/`trace --provider ghidra`，属于 L4。
+## 4. 唯一硬边界（清晰好守）
 
-REA 的结论回到本技能的证据体系里：一律 `[package]`，写进 `check_report.py` 校验的报告；运行时结论仍要真机。
+REA 上游同时支持静态分析与动态运行观察/插桩。通过 `how-they-built-it` 调研**竞品**时，只守一条不可妥协的红线：
 
-## 实测出来的限制
-
-- **H5：拼接出来的 URL 识别不了。** `fetch`、`EventSource`、`WebSocket` 的字面量地址都能精确识别
-  （`mechanism: call:EventSource` 等），但 `'https://…/x?q=' + q` 这种拼接出来的，fetch 和 SSE 都不进端点列表。
-  生产包里 base URL 加路径的写法很常见，所以「端点列表里没有」⛔ 不等于没有这个接口。
-- **H5：目录里有 `package.json` 的 `main` 字段，入口会被标成 `electron-main`**（状态是 inferred）。
-  普通 H5 也会这样，⛔ 不能拿它当 Electron 的证据。
-- **Dart AOT：`package:` 清单按字母序只留前 500 条。** 自有 Flutter App 实测：`package_uri_count_at_least` 为 1000，
-  只返回 500 条，已排序，止于 `package:flutter/…`，能看到 27 个不同的包。字母序排在后面的全部看不到：
-  直接依赖 `flutter_localizations` 不在清单里，`feature_probe.py --keyword package:flutter_localizations/` 却在同一个 `libapp.so` 里查到 24 处。
-  `inspect-analysis-view` 的分页也只在这 500 条里翻。
-  ⛔ 清单里没出现某个包，只能记「未覆盖」；要查具体某个包，用 `feature_probe.py --keyword package:<包名>/`。
-- **快照哈希**两条命令都给出了；REA 不负责把哈希对应到 Dart SDK 版本，需要外部数据集。
-
-## 证据怎么记
-
-- REA 的静态输出一律记 `[package]`。定位写 REA 的 `evidence_id`、`target.sha256` 和具体文件或方法。
-  ⛔ 调用链、模块图都**不证明运行时走了这条路**，这一点和第 32 条一样：要有 `[device]` 才能升级。
-- REA 结果里带 `coverage: "partial"` 时，报告里照写「部分覆盖」，⛔ 不能当完整清单。
-- `inspect-dart-aot` 的 `package:` 清单是字节模式投影，不是反序列化结果，可能夹带误匹配的 token；
-  依赖名要和别的线索（资源、host、dex 中的 SDK）交叉核对。
-- 报告里写清 REA 版本，以及喂进去的是哪几个 APK 或目录。
-
-## 边界
-
-- ⛔ **不对竞品应用用 Frida**（`instrument-with-frida`、`start_frida_session`）：脚本会注入并运行在对方进程里，属于修改客户端，越过了 AGENTS.md 的边界。
-- ⛔ Hopper、IDA、JEB 只用合法授权；`npx rea-agents setup` 会改 Agent 配置，可能提议安装 Hopper，必须由用户本人决定，Agent 不代跑。
-- 设备、浏览器采集沿用本技能的授权规则：先说明会在对方 App 里产生什么数据，再动手。
-- 解出来的 H5、反编译产物都是分析草稿，放仓库外；⛔ 不提交，也不搬进自己的产品。
-- ⛔ 拿 REA 找到的接口去请求对方服务器，和 `feature_probe.py` 的 API 列表一样不允许。
+- ⛔ **禁止对竞品使用 Frida 动态注入、改包、绕过验证或重放接口**（如 `instrument-with-frida` / `start_frida_session`）；只允许使用 REA 的**只读分析能力**。
+- ⛔ 解包出的 H5/ASAR/反编译产物一律放仓库外临时目录，不提交、不搬运进我方产品；SQLite 分析仅看随包或已授权样本的表结构，不读取或泄露个人业务行。
+- ⛔ 商业反编译器（Hopper/IDA/JEB）仅限用户合法授权并自行配置，Agent 不代跑 `setup` 改用户全局配置。

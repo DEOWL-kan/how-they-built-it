@@ -4,134 +4,103 @@ Instructions for any coding agent working in — or with — this repository.
 Follows the [agents.md](https://agents.md) convention, so Codex, Cursor, Windsurf,
 Gemini CLI, opencode, Amp and friends pick it up automatically.
 
-Claude Code users: `SKILL.md` is the same thing in skill form, and it is the
-fuller document (in Chinese). Everything below still applies.
+Claude Code users: `SKILL.md` is the same workflow in skill form (in Chinese). Everything
+below still applies.
 
 ## What this repo is
 
-Stdlib-only Python scripts plus a written workflow for **reverse-engineering
-how a competitor's screen is actually built**, so you can hand someone a spec
-instead of an adjective.
+Stdlib-only Python scripts plus a written workflow for **reverse-engineering how shipping
+products are built, benchmarking any number of competitors precisely, auditing your own
+product through real measurements and multi-persona walkthroughs, and handing downstream
+LLMs an executable spec to build something even better**.
 
-The governing rule: **measure what can be measured, label the rest as inference.**
-"It uses a big photo and soft light" is not an output. "2.7s eased crossfade
-between five JPEGs, light centred at 58% height" is.
+The governing rule: **measure what can be measured, label the rest honestly, and turn
+findings into buildable, verifiable decisions** — not adjectives and not defensive
+disclaimers that hide the answer.
 
-## Using it on a teardown task
+## Four modes (and Fast vs Formal output)
 
-Three kinds of request arrive, and they want different outputs:
+- **A. Tear down a benchmark (UI / Motion / Screen or Flow)** — measure mechanism, timing,
+  colour, layout, and states; deliver an **AI-Ready Rebuild & Elevation Spec**
+  (`references/ai-handoff-spec.md`) so a downstream design/coding LLM can outperform the
+  reference and then be verified with the exact same scripts.
+- **B. Precision research & multi-competitor benchmarking** — **no hardcoded limit of 3**.
+  Use a two-tier funnel (broad scan across direct competitors + cross-category benchmarks →
+  deep-measure one strong representative per distinct mechanism) and stop at **mechanism
+  saturation** (when new products stop revealing new patterns). Render any N-product matrix
+  with `scripts/render_report.py --compare ...`.
+- **C. Feature & technical teardown** — requirements, numbered walkthrough with screenshots
+  and **trimmed clips** (`scripts/walkthrough.py`), feature states/limits/failure handling,
+  and technical breakdown (`scripts/feature_probe.py` over every APK returned by `pm path`
+  or Mac-installed iOS `.app`). See `references/feature-research.md`.
+- **D. Self-audit & multi-persona critique** — point the exact same measurement tools at
+  **our own product** (no competitor access limits!), compare against benchmarks
+  (`render_report.py --compare ... --self ours.json`), and walk real step screenshots/timings
+  through **3–5 high-contrast user personas** (`[persona-sim]`) to surface P0 friction,
+  cross-persona trade-offs, and concrete elevation specs (`references/self-audit-personas.md`).
 
-- **"Tear this down"** — the user has named a product or screen they admire. Output is a
-  spec for that one screen (mechanism, measured values, what to borrow, what not to).
-- **"Research this feature"** — the user is about to build something and wants to know how
-  shipping products do it. Output is a requirements analysis, a numbered walkthrough
-  (1, 2, 3, 4 — each step with a screenshot and, where it moves, a recording clip; build it
-  with `scripts/walkthrough.py`), a feature breakdown (entry
-  points, states, limits, failure handling) and optionally a technical one (on-device vs
-  cloud, third-party stack, what the API surface implies). **Every claim carries an evidence
-  tag**: `[device]` you watched it happen on a device, `[browser]` observed in a browser,
-  `[package]` traced to a named file,
-  `[public-source]` an official statement with URL/date, `[user-report]` a user statement with author/URL/date, `[inferred]`
-  the evidence does not carry the claim — which includes having multiple tags for a
-  statement they only weakly support. A string proves those bytes shipped, never that a
-  feature is live, so `[package]` alone never verifies a live feature, and architecture conclusions
-  stay inferred even with both tags. Run `scripts/feature_probe.py` over **every APK
-  `pm path` returned** — native libs can be in base or ABI splits, feature splits can hold whole
-  modules, a Flutter app keeps its logic in `libapp.so`, not in dex, and a hybrid app
-  can keep a whole feature in bundled H5 (`assets/**/*.js`, offline-package zips) — the
-  probe header says how many H5 files it read; zero means uncovered, not absent. Say in the report
-  which splits you actually analysed; anything you did not pull is uncovered, not absent. Driving a competitor's app is
-  not free either: it can create real data, burn a free quota, and need the user's own
-  account. Say so before you start.
-- **"Help me find ideas"** — the user is designing a screen and is stuck. Output is a
-  **comparison brief**: three shipping references (mix web and app), each reduced to its
-  mechanism in one line, where they agree, where they diverge, and which route fits the
-  user's constraints. Only after they pick one do you tear it down in full.
-  The most common mistake here is tearing down the first thing you find instead of
-  offering a choice.
+**Fast vs Formal mode**: everyday UI/product teardowns use **Fast mode** (direct measured
+specs/matrices + clear evidence tags + PASS/PLAUSIBLE/SKIP, no mandatory hand-authored
+`report.json`). Team reviews and formal comparisons use **Formal mode** (`report.json` →
+`scripts/check_report.py` → `scripts/render_report.py` for zero double-entry drift).
 
-The full five-step workflow is in `SKILL.md`. The short version:
+**One-shot scope confirmation**: before downloading a free APK, driving a competitor app
+(real data/quota/account), or running an optional external tool (`npx rea-agents`), ask once
+up front with clear scope and stop conditions rather than interrupting repeatedly.
 
-1. **Pick targets.** Search web and app together — the difference between how the two
-   platforms solve the same screen is itself an idea. Finding is free (package lists,
-   store screenshots, opening a website); fetching a package is not — see Boundaries. Two or three torn down properly beats ten surveyed. Prefer apps
-   already installed on the device you have access to — no download, no authorization.
-2. **Observe on a real device first.** The asset list tells you *what exists*; only the
-   running app tells you *which screen uses it*. Record entry animations from a cold
-   start (`am force-stop`, start the recorder *before* launching) — an app already
-   sitting on the screen will look static no matter how long you record.
-3. **Get the package.** Installed on the device → `adb pull` it, no download needed.
-   Not installed → **ask first**, then a free package from a public source is fine; verify
-   its `versionCode` with `aapt dump badging` before trusting anything you read out of it,
-   because a mirror can serve a years-old build and nothing about the asset list will look
-   wrong. Never sign into the user's store account. For a **visual** teardown `base.apk` is
-   a useful starting point; inspect splits if the target assets are missing. For a
-   **feature or technical** teardown pull every APK returned, including all splits.
-4. **Quantify.** `apk_assets.py` for composition, `frame_diff.py` for motion,
-   `image_probe.py` for pixels.
-5. **Write the spec**, and end it with a PASS / PLAUSIBLE / SKIP table. Anything you
-   could not measure is labelled, never quietly upgraded to a measurement.
+## Evidence tags & depth
 
-`references/pitfalls.md` is the highest-value file here. Nearly every entry is a mistake
-that actually happened; the one or two that are pre-identified risks say so themselves. **Read it before you start**, not after you are stuck.
+Every factual claim carries its source: `[device]`, `[browser]`, `[package]`,
+`[public-source]`, `[user-report]`, `[persona-sim]` (grounded persona critique on real UI),
+or `[inferred]`. `[package]` proves bytes shipped, never that a feature is live; architecture
+conclusions stay `[inferred]` / `PLAUSIBLE` without direct runtime or official confirmation.
 
-## Research depth and evidence
+Read `references/research-workflow.md` for L1–L5 depth, `references/evidence-format.md` for
+`report.json` validation, and the **task-routed quick index at the top of
+`references/pitfalls.md`** before you start (read only the entries for your task).
 
-Read `references/research-workflow.md` for question decomposition, competing hypotheses
-and depth L1–L5. Normal research targets L2; implementation questions target L3;
-our own implementation plans may add L4/L5. Record achieved depth and gaps.
-Use `references/evidence-format.md` and `scripts/check_report.py` for traceable records.
-Validation checks structure and declared boundaries, not factual truth or actual depth.
+## Core scripts & optional deeper analysis
 
-## Boundaries — these are not negotiable
+- **Core (Python 3.8+ stdlib + ffmpeg/adb)**: `preflight.py` (incl. `--ios`, `--web`,
+  `--android-static`), `apk_assets.py` (multi-APK, `--json`), `apk_profile.py`,
+  `feature_probe.py` (Android APKs + bundled H5 + Mac iOS `.app` incl. RN `.jsbundle`,
+  `--section dart`, `--json`), `ios_bundle.py` (`--json`), `frame_diff.py` (`--suggest-crop`,
+  `--suggest-steps`, `--json`), `image_probe.py` (`--crop`, bidirectional RGB grain,
+  `--json`), `web_probe.js` (DOM/CSS/animations + `webProbeDiff(before, after)`),
+  `walkthrough.py` (real trimmed clips, `[device]`/`[browser]`/`[self-audit]`, per-step
+  `personas`), `check_report.py`, `render_report.py` (single report & unlimited `--compare` /
+  `--self` Markdown + offline HTML).
+- **Web capture**: `tools/web-capture` (optional Node/Playwright; `--import-har` and
+  `--export-walkthrough` work without Playwright installed). Follow `references/web.md`.
+- **Desktop apps**: see `references/desktop.md` (Electron ASAR / Web wrapper / macOS native /
+  Canvas).
+- **REA synergy**: [REA](https://github.com/morluto/rea) (7.0+) pairs with this skill when
+  static scripts hit their ceiling (iOS Interface Builder nib UI trees, Electron ASAR module
+  graphs, H5 graphs & version diffs, SQLite schemas, WASM/Ghidra xrefs); see
+  `references/rea.md`. Never installed automatically; **Frida injection, patching, and
+  endpoint replay on competitors are strictly out of bounds**.
+
+## Boundaries — non-negotiable
 
 | Action | |
 |---|---|
-| Analysing mechanism, timing, colour, structure, asset types | ✅ that is the point |
-| Turning findings into your own spec and rebuilding it yourself | ✅ |
-| Screenshots and frames, for analysis and comparison | ✅ label them |
-| **Downloading a free package from a public source** | ⚠️ **ask first**, then verify its version |
-| Signing into the user's store account to fetch one | ⛔ never |
-| Paid apps, region-locked apps, anything behind a purchase | ⛔ never |
-| Shipping a competitor's assets in your product | ⛔ never |
-| Committing competitor assets to any repo | ⛔ never |
-| Bypassing paywalls, patching clients, circumventing DRM | ⛔ never — public packages only |
-
-Extracted assets are analysis scratch. Keep them outside the repo; `.gitignore`
-blocks the obvious extensions, which is a backstop, not permission to try.
-
-## Optional deeper analysis
-
-Web snapshot and network capture are separate: `scripts/web_probe.js` reads resolved page state; `tools/web-capture` optionally records HTTP and attached-page WS/SSE. Follow `references/web.md` for limits and time-window candidate attribution. No captured log proves causation by itself.
-
-`apk_profile.py` inventories supplied packages with optional apkanalyzer decoding; `references/code-tracing.md` covers targeted JADX reading. No device means runtime claims remain SKIP. Even a zero decompiler exit needs error-log and expected-method checks. Examples use self-authored source and build outputs outside the repo.
-
-[REA](https://github.com/morluto/rea) is an optional deeper step past these scripts' ceilings (H5 module graphs, a partial Dart AOT package inventory, native xrefs); see `references/rea.md`. It is never installed or configured by this skill, its static output stays `[package]`, and Frida against a competitor's app is out of bounds.
+| Analysing mechanism, timing, colour, structure, states, and plain package files | ✅ |
+| Turning findings into our own elevation spec, rebuilding, and self-auditing our product | ✅ |
+| Screenshots and trimmed clips for analysis, kept outside the repo | ✅ label them |
+| Reading an iPhone app the user installed on Apple Silicon Mac / local desktop app | ✅ plain files only; never FairPlay ranges, `SC_Info`, or `iTunesMetadata.plist` |
+| Downloading a free package from a public source / first-time `npx rea-agents` | ⚠️ ask first, verify version |
+| Signing into the user's store account, paid/region-locked apps | ⛔ never |
+| Shipping or committing competitor assets or raw personal logs | ⛔ never |
+| Bypassing paywalls, patching clients, Frida on competitors, replaying discovered APIs | ⛔ never |
 
 ## Changing this repo
 
-- **Core Python 3.8+, standard library only.** Image/video analysis uses FFmpeg;
-  device operations use adb. Optional advanced tools must remain isolated: Web network
-  capture may use Node/Playwright/Chromium, APK/code analysis may use apkanalyzer/JADX.
-  Declare and check these capabilities; never auto-install or require them for core scripts.
-- **Run the checks:** `python3 scripts/test_regressions.py` (no framework, ~1s).
-- **Fixing a bug means adding a sample for it** in `scripts/test_regressions.py`, and
-  writing the story into `references/pitfalls.md` — what happened, what the numbers
-  actually were, and the criterion that would have caught it.
-- **Verify the sample actually fails without your fix.** Revert the fix, watch the test
-  go red, put it back. A test that passes both ways is measuring nothing. Assert that
-  your mutation landed on the target line — one silently missed and the suite stayed
-  green.
-- Do not soften a stated limitation to make the tool sound better. `README.md`
-  says what this cannot do on purpose.
-
-## Explicit non-goals
-
-- **iOS beyond what a Mac can read.** There is no adb for iPhone and no IPA without the
-  user's store account. The one legitimate package route is an iPhone app the user
-  installed on an Apple Silicon Mac (`references/ios.md`, `scripts/ios_bundle.py`):
-  plain resources, plists, privacy manifests and frameworks, never the FairPlay range
-  and never `Wrapper/iTunesMetadata.plist`. Apps not offered on the Mac, paid apps and
-  everything device-side (UI tree, network) stay out of reach or unverified — say so
-  rather than guessing.
-- Merging split APKs, scraping stores, or anything that downloads on its own.
+- **Core Python 3.8+, standard library only.** Optional tools (`tools/web-capture`,
+  `apkanalyzer`, `jadx`, `rea`) stay isolated and never break core scripts when absent.
+- **Run checks:** `python3 scripts/test_regressions.py` (~1s, no framework) and
+  `node --check scripts/web_probe.js tools/web-capture/*.mjs`.
+- **Every bug fix includes:** a regression sample in `scripts/test_regressions.py` verified
+  to fail when the fix is reverted (confirm the mutation hits the target line), plus the
+  story and numbers in `references/pitfalls.md`.
+- Keep `README.md` and `README.zh-CN.md` mirrored, and keep `.claude-plugin/plugin.json`
+  (`"skills": "./."`) in sync with `CHANGELOG.md`.

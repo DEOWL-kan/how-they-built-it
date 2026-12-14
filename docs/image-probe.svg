@@ -10,8 +10,8 @@
 <text x="18" y="69.0" fill="#c9d1d9" xml:space="preserve">  1080x1920  rgb48be  2334 KB  (compression 2.6:1)</text>
 <text x="18" y="86.0" fill="#8b949e" xml:space="preserve">  NOTE: compression ratio alone does NOT prove grain — check the delta stats below.</text>
 <text x="18" y="120.0" fill="#79c0ff" xml:space="preserve">## Grain</text>
-<text x="18" y="137.0" fill="#c9d1d9" xml:space="preserve">  neighbour delta  mean 0.08  sd 0.27</text>
-<text x="18" y="154.0" fill="#c9d1d9" xml:space="preserve">  non-zero 7.9%   &gt;=3 0.0%</text>
+<text x="18" y="137.0" fill="#c9d1d9" xml:space="preserve">  neighbour delta  mean 0.20  sd 0.40</text>
+<text x="18" y="154.0" fill="#c9d1d9" xml:space="preserve">  non-zero 19.8%   &gt;=3 0.0%</text>
 <text x="18" y="171.0" fill="#3fb950" xml:space="preserve">  =&gt; FLAT GRADIENT — no grain. Reproducible with pure CSS/Flutter gradients.</text>
 <text x="18" y="188.0" fill="#c9d1d9" xml:space="preserve">  chroma peak: x=2/8 (25%), y=5/19 (26%)  #7FD0C9  chroma=81</text>
 <text x="18" y="205.0" fill="#3fb950" xml:space="preserve">  =&gt; light source / glow — brighter than the image average</text>
@@ -26,8 +26,8 @@
 <text x="18" y="375.0" fill="#c9d1d9" xml:space="preserve">  #8FA3A8  minimum pixel contrast  1.00  at #67ABA9</text>
 <text x="18" y="409.0" fill="#c9d1d9" xml:space="preserve">$ # the same image with a grain layer added — the verdict flips:</text>
 <text x="18" y="426.0" fill="#79c0ff" xml:space="preserve">## Grain</text>
-<text x="18" y="443.0" fill="#c9d1d9" xml:space="preserve">  neighbour delta  mean 6.78  sd 5.13</text>
-<text x="18" y="460.0" fill="#c9d1d9" xml:space="preserve">  non-zero 95.3%   &gt;=3 76.9%</text>
+<text x="18" y="443.0" fill="#c9d1d9" xml:space="preserve">  neighbour delta  mean 11.27  sd 4.99</text>
+<text x="18" y="460.0" fill="#c9d1d9" xml:space="preserve">  non-zero 100.0%   &gt;=3 98.8%</text>
 <text x="18" y="477.0" fill="#3fb950" xml:space="preserve">  =&gt; HEAVY GRAIN — this is a texture layer, not a gradient</text>
 <text x="18" y="511.0" fill="#8b949e" xml:space="preserve"># ground truth — this image was generated: light at 30% x 25%, grain only in the second.</text>
 </svg>
